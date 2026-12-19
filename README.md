@@ -1,0 +1,145 @@
+# FR U Logistics — Ops Dashboard (Next.js + MongoDB)
+
+End-to-end operations dashboard evolving the working support-only app:
+WhatsApp (Chatomatic) + Email (n8n) tickets, Claude categorisation and
+auto-assignment, user login/roles, admin, reports, Delhivery tracking.
+
+## Demo logins (change before real use)
+Seeded automatically on first run if users collection is empty:
+- admin@fru.local / Admin@123 (admin)
+- pickup@fru.local / Pickup@123 (agent: Pickup, Booking)
+- ndr@fru.local / Ndr@123 (agent: NDR, Delay, Not Delivered)
+- accounts@fru.local / Accounts@123 (accounts: COD, Billing)
+- support@fru.local / Support@123 (agent: Tracking, General, RTO, Damage, Address Change)
+
+## Features
+- 12 categories, Claude classify (category/confidence/tags/summary) with
+  Hindi/Hinglish rule fallback. Confidence < 50 => Unassigned.
+  Category owner mapping editable by admin; owner on leave => backup user.
+- Tickets: real message + AI summary, AWB extraction, ask-AWB flow,
+  merge same-customer waiting-AWB reply, duplicate message-id ignore,
+  soft delete + Trash + restore (admin/manager), close/reopen, notes, history.
+- Admin: KPIs, per-user performance, category counts, bulk transfer
+  (leave), audit log. Users & Categories: add user, role, categories,
+  leave toggle, backup user, owner mapping.
+- Shipment status card per ticket with Refresh (Delhivery API or demo).
+- Claude draft with shipment facts, editable, human approves send.
+  WhatsApp opens wa.me prefilled; email sends via n8n webhook if set.
+
+## MongoDB Atlas setup
+1. mongodb.com/atlas -> free cluster (Mumbai region if available).
+2. Database Access: create user/password. Network Access: allow
+   0.0.0.0/0 for Vercel testing (restrict later for in-house server).
+3. Connect -> Drivers -> copy connection string.
+4. Set env MONGODB_URI=<connection string>, MONGODB_DB=fru_ops.
+Collections created automatically: users, tickets, settings, audit, debug.
+Without MONGODB_URI the app uses a local JSON file store (data/db.json)
+and labels storage as file-fallback. On Vercel without MongoDB, data is
+temporary - always set MONGODB_URI there.
+
+## Environment variables
+See .env.example: MONGODB_URI, MONGODB_DB, SESSION_SECRET (long random),
+ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL=https://api.mwapi.dev,
+ANTHROPIC_MODEL=claude-haiku-5-5, CHATOMATIC_WEBHOOK_SECRET (optional),
+EMAIL_WEBHOOK_SECRET, N8N_EMAIL_SEND_WEBHOOK, DELHIVERY_API_TOKEN_C2C,
+DELHIVERY_API_TOKEN_B2B, DELHIVERY_API_TOKEN_B2C, DELHIVERY_API_TOKEN (fallback).
+
+## Run locally
+npm install
+cp .env.example .env.local   # fill values
+npm run dev                  # http://localhost:3000
+
+## Deploy on Vercel
+1. Push this folder to GitHub, import in Vercel (Next.js auto-detected).
+2. Add all env variables above before/with deploy, then redeploy.
+3. Chatomatic webhook URL:
+   https://YOUR-PROJECT.vercel.app/api/webhooks/chatomatic
+   Tick only Incoming Messages. Verification challenge (including
+   Chatomatic's "challange" spelling) is echoed by the endpoint.
+   Note: adding ?secret= to the Chatomatic URL broke their verification
+   earlier, so keep the URL plain and leave CHATOMATIC_WEBHOOK_SECRET
+   unset unless Chatomatic confirms header support.
+
+## Email via n8n
+Inbound workflow:
+1. Gmail Trigger / Microsoft Outlook Trigger on support mailbox.
+2. HTTP Request node: POST https://YOUR-PROJECT.vercel.app/api/webhooks/email
+   Header x-webhook-secret: <EMAIL_WEBHOOK_SECRET>
+   JSON body: { from, subject, text, html, messageId, threadId }
+   (map from trigger output fields).
+3. Ticket appears in dashboard with AI category + assignee.
+Reply workflow:
+1. Webhook node in n8n (POST), copy its Production URL into
+   N8N_EMAIL_SEND_WEBHOOK env and redeploy.
+2. Gmail/Outlook Send node using {{ $json.to }}, {{ $json.subject }},
+   {{ $json.message }}; use threadId if your mail node supports threading.
+Without N8N_EMAIL_SEND_WEBHOOK, email reply opens mail app prefilled.
+
+## Delhivery API (multi-client: C2C / B2B / B2C)
+Delhivery One holds separate client accounts for FR U (a Domestic C2C
+client, B2B Surface, and Domestic/B2C). Each client account has its OWN
+API token, so set one env var per client:
+- DELHIVERY_API_TOKEN_C2C - Domestic C2C client token (Millie manages C2C)
+- DELHIVERY_API_TOKEN_B2B - B2B Surface client token
+- DELHIVERY_API_TOKEN_B2C - Domestic/B2C client token
+- DELHIVERY_API_TOKEN - optional fallback/default used when the matching
+  service token above is blank.
+How to get each token: log in to Delhivery One, first switch/select that
+client account in the top client dropdown, then go to
+Main Menu > Settings > API Setup and copy that client's token (shown only
+briefly, about 5 minutes). Repeat per client - selecting the wrong client
+copies the wrong token. Paste each token into the matching Vercel env var
+and redeploy. Never share tokens in chat/screenshots.
+Warning: requesting/regenerating a new token kills that client's old token
+immediately. If another system uses it, coordinate before regenerating.
+Every ticket has a serviceType (C2C default, B2B, B2C) selectable in the
+ticket detail next to Courier partner; booking form also asks shipment
+type (default C2C). Ticket Refresh calls
+https://track.delhivery.com/api/v1/packages/json/?waybill=AWB
+with Authorization: Token <token for that serviceType>. Without a matching
+or fallback token, clearly-labelled demo status is shown naming the missing
+env var (e.g. DELHIVERY_API_TOKEN_C2C). Claude draft facts include the
+service type and never invent shipment status. Other partners
+(Xpressbees/DTDC/Blue Dart/in-house) are selectable on the ticket; add
+their adapters in lib/courier.js.
+
+## Security notes
+- Change all demo passwords / create real users, then deactivate demo users.
+- Set a long random SESSION_SECRET. Never commit .env.local.
+- Admin/manager only: delete/restore, bulk transfer, reports, audit.
+
+## Pickup booking form
+Public page: /book-pickup (no login). Dashboard also has a Book Pickup
+tab. Submitting creates a Pickup category ticket (source: Booking form),
+auto-assigned to the Pickup category owner (backup if on leave),
+confidence 100, High priority if pickup date is today (IST). Customer
+sees a booking reference (PKP-...). Ticket detail shows structured
+pickup details; "Pickup Arranged" marks pickupStatus=Arranged with
+time/by, then Close completes it. Public endpoint has honeypot +
+basic per-IP rate limit.
+
+## Delete user (admin)
+Users & Categories -> Delete user. Soft-delete: user cannot login and
+is excluded from assignment/report active lists, history preserved.
+Open tickets move to a chosen user or Unassigned. Admin cannot delete
+self or the last active admin. Category-owner/backup references to the
+deleted user are cleared/reassigned. Audit entry is written.
+
+## Evening admin summary email
+Daily report (Asia/Kolkata): pickups requested/arranged/completed/
+pending, complicated cases (open High priority, Waiting for AWB, or
+SLA > 24h; top 15 listed), tickets created/closed today, open by
+category, completed by user today, pending by user, NDR/delay counts.
+Clean HTML + plain text.
+Schedule: vercel.json cron "30 13 * * *" (13:30 UTC = 19:00 IST)
+hits GET /api/cron/daily-summary. Set CRON_SECRET (long random);
+Vercel sends it as Authorization Bearer automatically.
+Send path: POST to N8N_ADMIN_SUMMARY_WEBHOOK with
+{ to: ADMIN_EMAIL, subject, html, text, report }.
+n8n workflow: Webhook trigger (POST) -> Send Email node (Gmail/Outlook)
+with To={{ $json.to }}, Subject={{ $json.subject }},
+HTML={{ $json.html }}. Copy the webhook Production URL into
+N8N_ADMIN_SUMMARY_WEBHOOK and set ADMIN_EMAIL, then redeploy.
+Admin tab has Preview summary + Send evening summary now buttons.
+Without the webhook env, send returns a clearly-labelled
+not-configured result with the preview.

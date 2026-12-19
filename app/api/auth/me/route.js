@@ -1,0 +1,9 @@
+import { NextResponse } from 'next/server';
+import { ensureSeed } from '@/lib/seed';
+import { currentUser } from '@/lib/auth';
+import { STORAGE_MODE } from '@/lib/db';
+export async function GET(req) {
+  await ensureSeed();
+  const user = await currentUser(req);
+  return NextResponse.json({ ok: Boolean(user), user, storage: STORAGE_MODE }, { status: user ? 200 : 401 });
+}
