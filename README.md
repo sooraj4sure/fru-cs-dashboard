@@ -186,3 +186,14 @@ N8N_ADMIN_SUMMARY_WEBHOOK and set ADMIN_EMAIL, then redeploy.
 Admin tab has Preview summary + Send evening summary now buttons.
 Without the webhook env, send returns a clearly-labelled
 not-configured result with the preview.
+
+## Design update (19 Dec 2026) — Slate Pro modern UI
+Dark slate sidebar navigation (collapsible; drawer on phone), top bar with search + live indicator,
+animated KPI count-up cards with sparklines, and animated graphs from real ticket data:
+open tickets by category (bars), channel split WhatsApp/Email/Booking (donut),
+tickets created last 7 days (area chart), team workload bars (Admin + Reports).
+Ticket detail now has an animated Delhivery shipment timeline. Toast notifications,
+skeleton loading, hover micro-interactions. Muted slate/blue-grey palette only.
+Fixes: email subject no longer shows doubled "Subject: Subject:"; Delhivery expected
+delivery date displays clean (e.g. 21 Dec 2026). UI-only change — no env vars,
+webhook routes, or data model changes. Redeploy: push to GitHub / redeploy on Vercel.

@@ -29,7 +29,7 @@ export async function POST(req) {
     try {
       const res = await fetch(process.env.N8N_EMAIL_SEND_WEBHOOK, { method: 'POST',
         headers: { 'content-type': 'application/json', ...(process.env.EMAIL_WEBHOOK_SECRET ? { 'x-webhook-secret': process.env.EMAIL_WEBHOOK_SECRET } : {}) },
-        body: JSON.stringify({ ticketId: id, to: ticket.email, subject: 'Re: ' + (ticket.subject || 'FR U Logistics support ' + ticket.awb),
+        body: JSON.stringify({ ticketId: id, to: ticket.email, subject: 'Re: ' + (String(ticket.subject || '').replace(/^(\s*subject\s*:\s*)+/i, '').trim() || 'FR U Logistics support ' + ticket.awb),
           message, threadId: ticket.threadId || '', awb: ticket.awb }) });
       if (!res.ok) throw new Error('n8n ' + res.status);
       mode = 'n8n-email-sent';

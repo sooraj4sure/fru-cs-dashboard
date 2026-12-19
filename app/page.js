@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import BookingForm from './booking-form';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
@@ -18,6 +18,94 @@ const ageHours = (iso) => iso ? Math.floor((Date.now()-new Date(iso))/3600000) :
 const windowLeft = (iso) => { if(!iso) return ''; const ms=new Date(iso)-Date.now(); if(ms<=0) return 'Reply window closed - template needed'; return `Reply window: ${Math.floor(ms/3600000)}h ${Math.floor(ms%3600000/60000)}m left`; };
 const stageOf = (t) => t.status==='Sent'||t.status==='Closed' ? 4 : t.status==='Waiting for AWB' ? 2 : 3;
 
+
+const cleanSubject = (v) => String(v || '').replace(/^(\s*subject\s*:\s*)+/i, '').trim();
+const fmtDate = (v) => { if(!v) return ''; const d=new Date(v); return isNaN(d) ? String(v) : d.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}); };
+const fmtDateTime = (v) => { if(!v) return ''; const d=new Date(v); return isNaN(d) ? String(v) : d.toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}); };
+const CHART_COLORS = ['#4a6b8a','#6b8560','#a3823d','#7d93ab','#8c6a5d','#5d7f8a'];
+
+function CountUp({ value }) {
+  const [shown, setShown] = useState(0);
+  const prev = useRef(0);
+  useEffect(() => {
+    const target = Number(value) || 0, from = prev.current, t0 = performance.now(), dur = 750;
+    let raf;
+    const tick = (now) => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      setShown(Math.round(from + (target - from) * e)); if (k < 1) raf = requestAnimationFrame(tick); else prev.current = target; };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span>{shown}</span>;
+}
+function Sparkline({ data }) {
+  const w = 132, h = 30, max = Math.max(1, ...data);
+  const pts = data.map((v, i) => [data.length > 1 ? i * (w / (data.length - 1)) : 0, h - 3 - (v / max) * (h - 7)]);
+  const line = pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+  return (<svg className="spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    <polygon points={`0,${h} ${line} ${w},${h}`} />
+    <polyline points={line} style={{ '--dash': 340 }} />
+  </svg>);
+}
+function CategoryBars({ data }) {
+  const max = Math.max(1, ...data.map(d => d.value));
+  return (<div>{data.map((d, i) => (
+    <div className="bar-row" key={d.label}><span title={d.label}>{d.label}</span>
+      <div className="bar-track"><div className={'bar-fill' + (i % 3 === 1 ? ' alt' : i % 3 === 2 ? ' warn' : '')}
+        style={{ width: (d.value / max * 100) + '%', transitionDelay: (i * 55) + 'ms' }} /></div>
+      <b>{d.value}</b></div>))}</div>);
+}
+function ChannelDonut({ data }) {
+  const total = data.reduce((a, d) => a + d.value, 0), R = 52, C = 2 * Math.PI * R;
+  let acc = 0;
+  const segs = data.map((d, i) => { const frac = total ? d.value / total : 0;
+    const seg = { ...d, color: CHART_COLORS[i % CHART_COLORS.length], dash: frac * C, offset: -acc * C }; acc += frac; return seg; });
+  return (<div className="donut-wrap">
+    <div className="donut-center">
+      <svg className="donut" width="132" height="132" viewBox="0 0 132 132" aria-hidden="true">
+        <circle cx="66" cy="66" r={R} stroke="#e7edf3" strokeDasharray={`${C} ${C}`} />
+        {segs.filter(d => d.value > 0).map(d => (
+          <circle key={d.label} cx="66" cy="66" r={R} stroke={d.color}
+            strokeDasharray={`${Math.max(0, d.dash - 2.5)} ${C}`} strokeDashoffset={d.offset} />))}
+      </svg>
+      <div className="donut-total"><div><b><CountUp value={total} /></b><br /><span>tickets</span></div></div>
+    </div>
+    <div className="donut-legend">{segs.map(d => (
+      <div key={d.label}><span className="dot" style={{ background: d.color }} />{d.label} · <b>{d.value}</b>
+        <span className="small"> ({total ? Math.round(d.value / total * 100) : 0}%)</span></div>))}</div>
+  </div>);
+}
+function Area7({ data }) {
+  const w = 520, h = 168, padL = 26, padB = 24, padT = 14;
+  const max = Math.max(1, ...data.map(d => d.value));
+  const x = i => padL + i * ((w - padL - 12) / Math.max(1, data.length - 1));
+  const y = v => padT + (1 - v / max) * (h - padT - padB);
+  const line = data.map((d, i) => `${x(i).toFixed(1)},${y(d.value).toFixed(1)}`).join(' ');
+  return (<svg className="area-chart" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Tickets created in last 7 days">
+    {[0, .5, 1].map(f => <line key={f} className="grid-line" x1={padL} x2={w - 8}
+      y1={y(max * f)} y2={y(max * f)} />)}
+    {[0, .5, 1].map(f => <text key={'t' + f} x={padL - 6} y={y(max * f) + 3} textAnchor="end">{Math.round(max * f)}</text>)}
+    <polygon className="area-fill" points={`${padL},${h - padB} ${line} ${x(data.length - 1)},${h - padB}`} />
+    <polyline className="area-line" points={line} style={{ '--dash': 900 }} />
+    {data.map((d, i) => (<g key={d.label}>
+      <circle className="pt" cx={x(i)} cy={y(d.value)} r="4" style={{ animationDelay: (350 + i * 110) + 'ms' }} />
+      <text x={x(i)} y={y(d.value) - 9} textAnchor="middle" fontWeight="700" fill="#3a5874">{d.value}</text>
+      <text x={x(i)} y={h - 7} textAnchor="middle">{d.label}</text></g>))}
+  </svg>);
+}
+function ShipmentTimeline({ shipment }) {
+  const st = String(shipment?.status || '').toLowerCase();
+  const problem = /ndr|undelivered|failed|rto|return|lost|damage|exception/.test(st);
+  let stage = 1;
+  if (/delivered/.test(st) && !problem) stage = 4;
+  else if (/out for delivery/.test(st)) stage = 3;
+  else if (/transit|dispatch|shipped|picked|hub|facility|reached/.test(st)) stage = 2;
+  const labels = ['Booked', 'In transit', 'Out for delivery', problem ? 'Needs attention' : 'Delivered'];
+  return (<div className="ship-timeline">{labels.map((label, i) => {
+    const n = i + 1, cls = problem && n === 4 ? 'problem' : n < stage || (n === stage && stage === 4) ? 'done' : n === stage ? 'current' : '';
+    return (<div key={label} className={'ship-node ' + cls}>
+      <div className="ship-dot">{cls === 'done' ? '✓' : cls === 'problem' ? '!' : n}</div>{label}</div>);
+  })}</div>);
+}
 
 const deliveryBadge = (t) => {
   if (!t?.deliveryStatus) return null;
@@ -55,6 +143,10 @@ export default function Page() {
   const [deleteTransfer, setDeleteTransfer] = useState({});
   const [summary, setSummary] = useState(null);
   const [whatsappDirectSend, setWhatsappDirectSend] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
   const userName = (id) => users.find(u=>u.id===id)?.name || (id ? id : 'Unassigned');
@@ -73,6 +165,7 @@ export default function Page() {
         if (a.audit) setAudit(a.audit);
       }
     } catch {}
+    setLoaded(true);
     setLastUpdated(new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}));
   }
   useEffect(() => { fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if(d.user) setUser(d.user); setStorage(d.storage||''); setWhatsappDirectSend(Boolean(d.whatsappDirectSend)); setAuthChecked(true); }).catch(()=>setAuthChecked(true)); }, []);
@@ -96,6 +189,29 @@ export default function Page() {
     mine: user ? tickets.filter(t=>!t.deletedAt && t.assigneeId===user.id && !['Closed','Sent'].includes(t.status)).length : 0,
     done: tickets.filter(t=>!t.deletedAt && ['Sent','Closed'].includes(t.status)).length,
   }), [tickets, user]);
+
+
+  const chartData = useMemo(() => {
+    const live = tickets.filter(t => !t.deletedAt);
+    const open = live.filter(t => !['Closed','Sent'].includes(t.status));
+    const byCategory = CATEGORIES.map(c => ({ label: c, value: open.filter(t => t.category === c).length }))
+      .filter(d => d.value > 0).sort((a, b) => b.value - a.value).slice(0, 7);
+    const channels = ['WhatsApp','Email','Booking Form'].map(ch => ({ label: ch,
+      value: live.filter(t => ch === 'Booking Form' ? (t.source === 'Booking form' || t.channel === 'Booking Form') : t.channel === ch).length }));
+    const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() - (6 - i)); return d; });
+    const perDay = (pred) => days.map(d => live.filter(t => { const c = new Date(t.createdAt);
+      return c >= d && c < new Date(d.getTime() + 86400000) && pred(t); }).length);
+    const last7 = days.map((d, i) => ({ label: d.toLocaleDateString('en-IN', { weekday: 'short' }), value: perDay(() => true)[i] }));
+    const workload = users.map(u => ({ user: u, open: open.filter(t => t.assigneeId === u.id).length }))
+      .sort((a, b) => b.open - a.open).slice(0, 6);
+    return { byCategory, channels, last7, workload,
+      sparkOpen: perDay(t => !['Closed','Sent'].includes(t.status)),
+      sparkMine: perDay(t => user && t.assigneeId === user.id),
+      sparkAwb: perDay(t => t.status === 'Waiting for AWB'),
+      sparkUnassigned: perDay(t => !t.assigneeId),
+      sparkHigh: perDay(t => t.priority === 'High'),
+      sparkDone: perDay(t => ['Sent','Closed'].includes(t.status)) };
+  }, [tickets, users, user]);
 
   const visible = tickets.filter(t => {
     if (filter==='Trash') { if(!t.deletedAt) return false; }
@@ -152,7 +268,7 @@ export default function Page() {
       setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
       if (d.mode==='chatomatic-whatsapp-sent') setNotice('WhatsApp message sent directly to customer from dashboard.');
       else if (d.mode==='n8n-email-sent') setNotice('Email reply sent through n8n.');
-      else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(t.subject||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
+      else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
         setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
       else { window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
         setNotice('Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.'); }
@@ -223,14 +339,14 @@ export default function Page() {
     const d = await r.json(); if (d.ok) loadAll(); else setNotice(d.error);
   }
 
-  if (!authChecked) return <div className="login-wrap"><div className="card login-card">Loading FR U Ops...</div></div>;
+  if (!authChecked) return <div className="login-wrap"><div className="card login-card" style={{textAlign:'center'}}><div className="spinner"></div><b>Loading FR U Ops...</b></div></div>;
   if (!user) return (
     <div className="login-wrap">
       <form className="card login-card" onSubmit={doLogin}>
-        <div className="logo" style={{margin:'0 auto 10px'}}>FR</div>
-        <h1 style={{textAlign:'center',margin:'4px 0'}}>FR U Logistics Ops</h1>
-        <p className="small" style={{textAlign:'center'}}>Support · Assignment · Admin · Reports<br/>Storage: {storage || '...'}</p>
-        {notice && <div className="notice">{notice}</div>}
+        <div className="logo" style={{margin:'0 auto 12px'}}>FR</div>
+        <h1 style={{textAlign:'center',margin:'4px 0',fontSize:22}}>FR U Logistics Ops</h1>
+        <p className="small" style={{textAlign:'center',marginTop:0}}>Support · Assignment · Admin · Reports<br/>Storage: {storage || '...'}</p>
+        {notice && <div className="notice inline">{notice}</div>}
         <label>Email<input value={login.email} onChange={e=>setLogin({...login,email:e.target.value})} /></label>
         <label>Password<input type="password" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})} /></label>
         <button className="btn primary" style={{width:'100%'}} disabled={busy}>{busy?'Logging in...':'Login'}</button>
@@ -240,32 +356,72 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Support Queue'],['booking','Book Pickup'], ...(isAdminMgr ? [['admin','Admin']] : []), ...(user.role==='admin' ? [['users','Users & Categories']] : []), ...(isAdminMgr ? [['reports','Reports']] : [])];
+  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const goTab = (k) => { setTab(k); setSideOpen(false); };
 
-  return (<>
-    <header>
-      <div className="brand"><div className="logo">FR</div><div><h1>FR U Logistics — Ops Dashboard</h1>
-        <div className="sub">WhatsApp / Email · AI category + assignment · {storage}</div></div></div>
-      <div className="head-actions">
-        <span className={'live-dot'+(auto?' on':'')}></span>
-        <span className="sub">{auto?'Live':'Paused'}{lastUpdated?' · '+lastUpdated:''}</span>
-        <button className="btn ghost" onClick={()=>setAuto(!auto)}>{auto?'Pause live':'Go live'}</button>
-        <button className="btn ghost" onClick={loadAll}>Refresh</button>
-        <span className="avatar">{initials(user.name)}</span>
-        <span className="sub">{user.name} · {user.role}</span>
-        <button className="btn ghost" onClick={doLogout}>Logout</button>
-      </div>
-    </header>
-    <div className="wrap">
-      {notice && <div className="notice">{notice}</div>}
-      <div className="tabs">{tabs.map(([k,label])=>(
-        <button key={k} className={'tab'+(tab===k?' active':'')} onClick={()=>setTab(k)}>{label}</button>))}</div>
-
-      {tab==='queue' && <>
-        <div className="kpis">
-          {[['Open tickets',counts.open,'◉'],['My tasks',counts.mine,'●'],['Waiting for AWB',counts.waitAwb,'◎'],['Unassigned',counts.unassigned,'?'],['High priority',counts.high,'▲'],['Sent / Closed',counts.done,'✓']].map(([l,n,icon],i)=>(
-            <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div className="kpi-icon">{icon}</div><div><div className="n">{n}</div><div className="l">{l}</div></div></div>))}
+  return (
+    <div className={'shell'+(sideCollapsed?' collapsed':'')}>
+      {sideOpen && <div className="scrim" onClick={()=>setSideOpen(false)}></div>}
+      <aside className={'sidebar'+(sideOpen?' open':'')}>
+        <div className="side-brand"><div className="logo">FR</div>
+          <div><h1>FR U Logistics</h1><div className="sub">Ops Dashboard · {storage}</div></div></div>
+        <div className="nav-label">Workspace</div>
+        {tabs.map(([k,label,icon,count])=>(
+          <button key={k} className={'nav-item'+(tab===k?' active':'')} onClick={()=>goTab(k)} title={label}>
+            <span className="nav-icon">{icon}</span><span className="nav-text">{label}</span>
+            {count!=null && <span className="nav-count">{count}</span>}</button>))}
+        <div className="side-foot">
+          <button className="nav-item collapse-btn" onClick={()=>setSideCollapsed(!sideCollapsed)} title="Collapse sidebar">
+            <span className="nav-icon">{sideCollapsed?'»':'«'}</span><span className="nav-text">Collapse</span></button>
+          <div className="side-user"><span className="avatar">{initials(user.name)}</span>
+            <div className="who"><b>{user.name}</b><span className="sub">{user.role}</span></div></div>
+          <button className="nav-item" onClick={doLogout} title="Logout">
+            <span className="nav-icon">⏻</span><span className="nav-text">Logout</span></button>
         </div>
+      </aside>
+      <div className="main">
+        <div className="topbar">
+          <button className="icon-btn" onClick={()=>setSideOpen(true)} aria-label="Open menu">☰</button>
+          <div><h2>{tabTitle}</h2><div className="sub">WhatsApp / Email · AI category + assignment</div></div>
+          <div className="search-box"><span className="search-icon">⌕</span>
+            <input placeholder="Search AWB / customer / category..." value={query}
+              onChange={e=>{ setQuery(e.target.value); if(tab!=='queue') setTab('queue'); }} /></div>
+          <div className="top-actions">
+            <span className="live-pill"><span className={'live-dot'+(auto?' on':'')}></span>{auto?'Live':'Paused'}{lastUpdated?' · '+lastUpdated:''}</span>
+            <button className="btn ghost" onClick={()=>setAuto(!auto)}>{auto?'Pause':'Go live'}</button>
+            <button className="btn ghost" onClick={loadAll}>↻ Refresh</button>
+            <span className="avatar" title={user.name+' · '+user.role}>{initials(user.name)}</span>
+          </div>
+        </div>
+        <div className="wrap">
+          {notice && <div className="notice" role="status">{notice}
+            <button className="notice-close" onClick={()=>setNotice('')} aria-label="Dismiss">✕</button></div>}
+          <div className="tab-panel" key={tab}>
+      {tab==='queue' && <>
+        {!loaded && <><div className="kpis">{[0,1,2,3,4,5].map(i=><div key={i} className="skeleton skel-kpi"></div>)}</div>
+          <div className="skeleton skel-card"></div></>}
+        {loaded && <>
+        <div className="kpis">
+          {[['Open tickets',counts.open,'◉',chartData.sparkOpen],['My tasks',counts.mine,'●',chartData.sparkMine],['Waiting for AWB',counts.waitAwb,'◎',chartData.sparkAwb],['Unassigned',counts.unassigned,'?',chartData.sparkUnassigned],['High priority',counts.high,'▲',chartData.sparkHigh],['Sent / Closed',counts.done,'✓',chartData.sparkDone]].map(([l,n,icon,spark],i)=>(
+            <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}>
+              <div className="kpi-top"><div><div className="n"><CountUp value={n} /></div><div className="l">{l}</div></div>
+              <div className="kpi-icon">{icon}</div></div>
+              <Sparkline data={spark} /></div>))}
+        </div>
+        <div className="analytics">
+          <div className="card chart-card"><h3>Open tickets by category</h3>
+            <div className="chart-sub">Where the queue is piling up right now</div>
+            {chartData.byCategory.length ? <CategoryBars data={chartData.byCategory} />
+              : <p className="small">No open tickets — queue is clear.</p>}</div>
+          <div className="card chart-card"><h3>Channel split</h3>
+            <div className="chart-sub">WhatsApp vs Email vs Booking form</div>
+            <ChannelDonut data={chartData.channels} /></div>
+          <div className="card chart-card"><h3>Tickets created — last 7 days</h3>
+            <div className="chart-sub">Daily incoming volume across all channels</div>
+            <Area7 data={chartData.last7} /></div>
+        </div>
+        </>}
         <div className="card sim-card">
           <div className="card-head"><h2>Simulate incoming WhatsApp message</h2><button className="chip" onClick={()=>setSimOpen(!simOpen)}>{simOpen?'Hide':'Show'}</button></div>
           {simOpen && <>
@@ -280,10 +436,10 @@ export default function Page() {
         </div>
         <div className="layout">
           <div className="card">
-            <h2>Support queue</h2>
-            <input placeholder="Search AWB / customer / category / assignee" value={query} onChange={e=>setQuery(e.target.value)} />
+            <h2>Support queue <span className="small">({visible.length})</span></h2>
             <div>{['All','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent / Closed',...(isAdminMgr?['Trash']:[])].map(f=>(
               <button key={f} className={'chip'+(filter===f?' active':'')} onClick={()=>setFilter(f)}>{f}</button>))}</div>
+            <div className="queue-list">
             {visible.length===0 && <p className="small">No tickets in this filter.</p>}
             {visible.map(t=>(
               <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')} onClick={()=>setSelectedId(t.id)}>
@@ -299,6 +455,7 @@ export default function Page() {
                 {!['Closed','Sent'].includes(t.status) && ageHours(t.createdAt)>=24 && <span className="badge high">SLA {ageHours(t.createdAt)}h</span>}
                 <span className="small ticket-summary">{t.summary||t.message}</span></span>
               </button>))}
+            </div>
           </div>
 
           {selected && (
@@ -318,7 +475,7 @@ export default function Page() {
               {selected.source && <span className="badge">{selected.source}</span>}
               {deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
-              {selected.subject && <p className="small">Subject: {selected.subject}</p>}
+              {cleanSubject(selected.subject) && <p className="small">Subject: {cleanSubject(selected.subject)}</p>}
 
               <div className="row">
                 <label>Category<select value={selected.category} onChange={e=>patchTicket(selected,{category:e.target.value},'Category changed, ticket reassigned by mapping.')}>
@@ -357,9 +514,10 @@ export default function Page() {
 
               <hr/><b>Shipment status</b>
               {selected.shipment ? <div className="summary">
-                <b>{selected.shipment.status}</b>{selected.shipment.location?' · '+selected.shipment.location:''}<br/>
-                <span className="small">{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+new Date(selected.shipment.scanTime).toLocaleString():''}
-                {selected.shipment.expectedDate?' · Expected: '+selected.shipment.expectedDate:''}<br/>{selected.shipment.note}</span></div>
+                <b>{selected.shipment.status}</b>{selected.shipment.location?' · '+selected.shipment.location:''}
+                <ShipmentTimeline shipment={selected.shipment} />
+                <span className="small">{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+fmtDateTime(selected.shipment.scanTime):''}
+                {selected.shipment.expectedDate?' · Expected delivery: '+fmtDate(selected.shipment.expectedDate):''}<br/>{selected.shipment.note}</span></div>
               : <p className="small">Not fetched yet. Refresh to get {selected.partner||'Delhivery'} {selected.serviceType||'C2C'} status for this AWB.</p>}
               <button className="btn" disabled={busy} onClick={()=>refreshTracking(selected)}>Refresh shipment status</button>
 
@@ -402,8 +560,8 @@ export default function Page() {
 
       {tab==='admin' && isAdminMgr && <>
         <div className="kpis">
-          {[['Total tickets',reports?.totals.tickets??'-'],['Open',reports?.totals.open??'-'],['Unassigned',reports?.totals.unassigned??'-'],['Waiting AWB',reports?.totals.waitingAwb??'-'],['High priority',reports?.totals.high??'-'],['Closed',reports?.totals.closed??'-']].map(([l,n],i)=>(
-            <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div><div className="n">{n}</div><div className="l">{l}</div></div></div>))}
+          {[['Total tickets',reports?.totals.tickets],['Open',reports?.totals.open],['Unassigned',reports?.totals.unassigned],['Waiting AWB',reports?.totals.waitingAwb],['High priority',reports?.totals.high],['Closed',reports?.totals.closed]].map(([l,n],i)=>(
+            <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div><div className="n">{n==null?'-':<CountUp value={n} />}</div><div className="l">{l}</div></div></div>))}
         </div>
         <div className="card"><h2>Evening admin summary email</h2>
           <p className="small">Daily 7:00 PM IST by Vercel Cron via n8n: pickups requested/arranged/completed, complicated cases, open by category, completed and pending by user.</p>
@@ -426,8 +584,18 @@ export default function Page() {
           </div>
           <button className="btn primary" onClick={bulkTransfer}>Transfer all open tasks</button>
         </div>
-        <div className="card"><h2>Category open counts</h2>
-          <div>{CATEGORIES.map(c=><span key={c} className="badge">{c}: {reports?.categoryCounts?.[c]??0}</span>)}</div>
+        <div className="analytics two">
+          <div className="card chart-card"><h3>Open tickets by category</h3>
+            <div className="chart-sub">Live queue load per category</div>
+            <CategoryBars data={CATEGORIES.map(c=>({label:c,value:reports?.categoryCounts?.[c]??0})).filter(d=>d.value>0).sort((a,b)=>b.value-a.value).slice(0,8)} /></div>
+          <div className="card chart-card"><h3>Team workload</h3>
+            <div className="chart-sub">Open tickets per user right now</div>
+            {chartData.workload.map(({user:u,open})=>(
+              <div className="workload-row" key={u.id}><span className="avatar">{initials(u.name)}</span>
+                <span className="wl-name" title={u.name}>{u.name}</span>
+                <div className="bar-track"><div className="bar-fill alt"
+                  style={{width:(open/Math.max(1,...chartData.workload.map(w=>w.open))*100)+'%'}} /></div>
+                <b>{open}</b></div>))}</div>
         </div>
         <div className="card"><h2>Audit log</h2>
           {audit.slice(0,40).map(a=><p className="small" key={a.id}>{new Date(a.at).toLocaleString()} · {a.actor} · {a.action} {a.ticketId?'· '+a.ticketId:''} {a.details?'· '+a.details:''}</p>)}
@@ -472,6 +640,20 @@ export default function Page() {
       </>}
 
       {tab==='reports' && isAdminMgr && <>
+        <div className="analytics">
+          <div className="card chart-card"><h3>Tickets created — last 7 days</h3>
+            <div className="chart-sub">Daily incoming volume</div><Area7 data={chartData.last7} /></div>
+          <div className="card chart-card"><h3>Channel split</h3>
+            <div className="chart-sub">Where tickets come from</div><ChannelDonut data={chartData.channels} /></div>
+          <div className="card chart-card"><h3>Team workload</h3>
+            <div className="chart-sub">Open tickets per user</div>
+            {chartData.workload.map(({user:u,open})=>(
+              <div className="workload-row" key={u.id}><span className="avatar">{initials(u.name)}</span>
+                <span className="wl-name" title={u.name}>{u.name}</span>
+                <div className="bar-track"><div className="bar-fill alt"
+                  style={{width:(open/Math.max(1,...chartData.workload.map(w=>w.open))*100)+'%'}} /></div>
+                <b>{open}</b></div>))}</div>
+        </div>
         <div className="card"><h2>Per-user performance</h2>
           <div className="table-wrap"><table><thead><tr><th>User</th><th>Open</th><th>Total</th><th>Completed</th><th>Today</th><th>This week</th><th>Avg resolution</th><th>Categories</th></tr></thead>
           <tbody>{(reports?.perUser||[]).map(r=><tr key={r.user.id}>
@@ -480,12 +662,14 @@ export default function Page() {
             <td>{r.avgResolutionHours!=null?r.avgResolutionHours+'h':'-'}</td>
             <td className="small">{Object.entries(r.byCategory).map(([c,n])=>c+': '+n).join(', ')||'-'}</td></tr>)}</tbody></table></div>
         </div>
-        <div className="card"><h2>Category breakdown (open)</h2>
-          {CATEGORIES.map(c=><div className="bar-row" key={c}><span>{c}</span>
-            <div className="progress" style={{flex:1,margin:0}}><div className="progress-bar" style={{width:Math.min(100,(reports?.categoryCounts?.[c]||0)*12)+'%'}}></div></div>
-            <b>{reports?.categoryCounts?.[c]??0}</b></div>)}
+        <div className="card chart-card"><h3>Category breakdown (open)</h3>
+          <div className="chart-sub">Animated from live report counts</div>
+          <CategoryBars data={CATEGORIES.map(c=>({label:c,value:reports?.categoryCounts?.[c]??0})).sort((a,b)=>b.value-a.value)} />
         </div>
       </>}
+          </div>
+        </div>
+      </div>
     </div>
-  </>);
+  );
 }
