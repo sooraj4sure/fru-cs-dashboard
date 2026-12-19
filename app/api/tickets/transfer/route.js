@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSeed } from '@/lib/seed';
 import { currentUser } from '@/lib/auth';
 import { list, update, addAudit } from '@/lib/db';
+import { ticketVisible } from '@/lib/features';
 export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
@@ -9,7 +10,7 @@ export async function POST(req) {
   const { fromUserId, toUserId } = await req.json().catch(() => ({}));
   if (!fromUserId || !toUserId || fromUserId === toUserId) return NextResponse.json({ ok: false, error: 'Choose different from/to users' }, { status: 400 });
   const tickets = await list('tickets');
-  const open = tickets.filter(t => t.assigneeId === fromUserId && !t.deletedAt && !['Closed','Sent'].includes(t.status));
+  const open = tickets.filter(t => t.assigneeId === fromUserId && !t.deletedAt && ticketVisible(t) && !['Closed','Sent'].includes(t.status));
   const now = new Date().toISOString();
   for (const t of open) {
     await update('tickets', t.id, { assigneeId: toUserId, updatedAt: now,

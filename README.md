@@ -1,8 +1,31 @@
 # FR U Logistics — Ops Dashboard (Next.js + MongoDB)
 
 End-to-end operations dashboard evolving the working support-only app:
-WhatsApp (Chatomatic) + Email (n8n) tickets, Claude categorisation and
+Email (n8n) + Booking Form tickets, Claude categorisation and
 auto-assignment, user login/roles, admin, reports, Delhivery tracking.
+WhatsApp (Chatomatic) is built in but PAUSED by default — see mail-only
+mode below.
+
+## Mail-only mode (WhatsApp paused) — current default
+Chatomatic does not provide a send-message API usable from this dashboard,
+so WhatsApp is on hold and the dashboard focuses on email.
+
+- Env flag: `WHATSAPP_ENABLED` — unset or `false` (default) = mail-only.
+- In mail-only mode the Chatomatic webhook
+  (`/api/webhooks/chatomatic`) still answers verification challenges and
+  acknowledges POSTs with 200 (`action: whatsapp_paused`), but creates NO
+  tickets. The webhook can stay connected in Chatomatic harmlessly, or be
+  paused there — either is fine.
+- Existing WhatsApp tickets are hidden, NOT deleted: they are excluded
+  from the queue, search, KPIs, graphs, reports, admin counts and the
+  evening summary, so all numbers reflect Email + Booking Form only.
+- UI shows "Email support", channel donut = Email + Booking Form, no
+  WhatsApp simulate card or delivery badges. Email reply via n8n and the
+  public booking form work exactly as before.
+- To bring WhatsApp back: set `WHATSAPP_ENABLED=true` in Vercel
+  Environment Variables and redeploy. Webhook ticket creation, the hidden
+  WhatsApp tickets, and all WhatsApp UI return as before. Env changes
+  always need a redeploy to take effect.
 
 ## Demo logins (change before real use)
 Seeded automatically on first run if users collection is empty:
@@ -42,7 +65,8 @@ temporary - always set MONGODB_URI there.
 ## Environment variables
 See .env.example: MONGODB_URI, MONGODB_DB, SESSION_SECRET (long random),
 ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL=https://api.mwapi.dev,
-ANTHROPIC_MODEL=claude-haiku-5-5, CHATOMATIC_WEBHOOK_SECRET (optional),
+ANTHROPIC_MODEL=claude-haiku-5-5, WHATSAPP_ENABLED (default false = mail-only),
+CHATOMATIC_WEBHOOK_SECRET (optional, only when WhatsApp enabled),
 EMAIL_WEBHOOK_SECRET, N8N_EMAIL_SEND_WEBHOOK, CHATOMATIC_SEND_WEBHOOK,
 CHATOMATIC_SEND_SECRET, DELHIVERY_API_TOKEN_C2C,
 DELHIVERY_API_TOKEN_B2B, DELHIVERY_API_TOKEN_B2C, DELHIVERY_API_TOKEN (fallback).

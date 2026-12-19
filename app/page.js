@@ -143,6 +143,7 @@ export default function Page() {
   const [deleteTransfer, setDeleteTransfer] = useState({});
   const [summary, setSummary] = useState(null);
   const [whatsappDirectSend, setWhatsappDirectSend] = useState(false);
+  const [whatsappEnabled, setWhatsappEnabled] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -168,7 +169,7 @@ export default function Page() {
     setLoaded(true);
     setLastUpdated(new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}));
   }
-  useEffect(() => { fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if(d.user) setUser(d.user); setStorage(d.storage||''); setWhatsappDirectSend(Boolean(d.whatsappDirectSend)); setAuthChecked(true); }).catch(()=>setAuthChecked(true)); }, []);
+  useEffect(() => { fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if(d.user) setUser(d.user); setStorage(d.storage||''); setWhatsappDirectSend(Boolean(d.whatsappDirectSend)); setWhatsappEnabled(Boolean(d.whatsappEnabled)); setAuthChecked(true); }).catch(()=>setAuthChecked(true)); }, []);
   useEffect(() => { if (user) loadAll(); }, [user?.id]);
   useEffect(() => { if (!user || !auto) return; const id=setInterval(loadAll,15000); return ()=>clearInterval(id); }, [user?.id, auto]);
 
@@ -176,7 +177,7 @@ export default function Page() {
     e.preventDefault(); setBusy(true);
     const r = await fetch('/api/auth/login', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(login) });
     const d = await r.json(); setBusy(false);
-    if (d.ok) { setUser(d.user); setNotice('Welcome, ' + d.user.name); fetch('/api/auth/me').then(r=>r.json()).then(m=>setWhatsappDirectSend(Boolean(m.whatsappDirectSend))).catch(()=>{}); } else setNotice(d.error || 'Login failed');
+    if (d.ok) { setUser(d.user); setNotice('Welcome, ' + d.user.name); fetch('/api/auth/me').then(r=>r.json()).then(m=>{ setWhatsappDirectSend(Boolean(m.whatsappDirectSend)); setWhatsappEnabled(Boolean(m.whatsappEnabled)); }).catch(()=>{}); } else setNotice(d.error || 'Login failed');
   }
   async function doLogout() { await fetch('/api/auth/logout', {method:'POST'}); setUser(null); setTickets([]); }
 
@@ -196,7 +197,7 @@ export default function Page() {
     const open = live.filter(t => !['Closed','Sent'].includes(t.status));
     const byCategory = CATEGORIES.map(c => ({ label: c, value: open.filter(t => t.category === c).length }))
       .filter(d => d.value > 0).sort((a, b) => b.value - a.value).slice(0, 7);
-    const channels = ['WhatsApp','Email','Booking Form'].map(ch => ({ label: ch,
+    const channels = (whatsappEnabled ? ['WhatsApp','Email','Booking Form'] : ['Email','Booking Form']).map(ch => ({ label: ch,
       value: live.filter(t => ch === 'Booking Form' ? (t.source === 'Booking form' || t.channel === 'Booking Form') : t.channel === ch).length }));
     const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() - (6 - i)); return d; });
     const perDay = (pred) => days.map(d => live.filter(t => { const c = new Date(t.createdAt);
@@ -211,7 +212,7 @@ export default function Page() {
       sparkUnassigned: perDay(t => !t.assigneeId),
       sparkHigh: perDay(t => t.priority === 'High'),
       sparkDone: perDay(t => ['Sent','Closed'].includes(t.status)) };
-  }, [tickets, users, user]);
+  }, [tickets, users, user, whatsappEnabled]);
 
   const visible = tickets.filter(t => {
     if (filter==='Trash') { if(!t.deletedAt) return false; }
@@ -278,6 +279,16 @@ export default function Page() {
     }
   }
   async function askAwb(t) {
+    if (t.channel==='Email') {
+      const r = await fetch('/api/tickets/reply', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id,message:ASK_AWB,kind:'ask_awb'}) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error); return; }
+      setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
+      if (d.mode==='n8n-email-sent') setNotice('Ask-AWB email sent to customer through n8n.');
+      else { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support'))+'&body='+encodeURIComponent(ASK_AWB),'_blank');
+        setNotice('Ask-AWB email opened prefilled. Press send in mail app.'); }
+      return;
+    }
     if (!whatsappDirectSend) {
       window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(ASK_AWB),'_blank');
       setNotice('Manual mode: WhatsApp opened with Ask-AWB message prefilled. Press send in WhatsApp.');
@@ -383,7 +394,7 @@ export default function Page() {
       <div className="main">
         <div className="topbar">
           <button className="icon-btn" onClick={()=>setSideOpen(true)} aria-label="Open menu">☰</button>
-          <div><h2>{tabTitle}</h2><div className="sub">WhatsApp / Email · AI category + assignment</div></div>
+          <div><h2>{tabTitle}</h2><div className="sub">{whatsappEnabled ? 'WhatsApp / Email' : 'Email support'} · AI category + assignment</div></div>
           <div className="search-box"><span className="search-icon">⌕</span>
             <input placeholder="Search AWB / customer / category..." value={query}
               onChange={e=>{ setQuery(e.target.value); if(tab!=='queue') setTab('queue'); }} /></div>
@@ -415,14 +426,14 @@ export default function Page() {
             {chartData.byCategory.length ? <CategoryBars data={chartData.byCategory} />
               : <p className="small">No open tickets — queue is clear.</p>}</div>
           <div className="card chart-card"><h3>Channel split</h3>
-            <div className="chart-sub">WhatsApp vs Email vs Booking form</div>
+            <div className="chart-sub">{whatsappEnabled ? 'WhatsApp vs Email vs Booking form' : 'Email vs Booking form'}</div>
             <ChannelDonut data={chartData.channels} /></div>
           <div className="card chart-card"><h3>Tickets created — last 7 days</h3>
             <div className="chart-sub">Daily incoming volume across all channels</div>
             <Area7 data={chartData.last7} /></div>
         </div>
         </>}
-        <div className="card sim-card">
+        {whatsappEnabled && <div className="card sim-card">
           <div className="card-head"><h2>Simulate incoming WhatsApp message</h2><button className="chip" onClick={()=>setSimOpen(!simOpen)}>{simOpen?'Hide':'Show'}</button></div>
           {simOpen && <>
             <div>{presets.map(([label,text])=><button key={label} className="chip preset" onClick={()=>setSim({...sim,message:text})}>{label}</button>)}</div>
@@ -433,7 +444,7 @@ export default function Page() {
             <label>Customer real message<textarea value={sim.message} onChange={e=>setSim({...sim,message:e.target.value})} /></label>
             <button className="btn primary" disabled={busy} onClick={simulate}>{busy?'Creating ticket...':'Receive message → Categorise → Assign'}</button>
           </>}
-        </div>
+        </div>}
         <div className="layout">
           <div className="card">
             <h2>Support queue <span className="small">({visible.length})</span></h2>
@@ -450,7 +461,7 @@ export default function Page() {
                 {t.priority==='High' && <span className="badge high">High</span>}
                 <span className="badge">{t.channel}</span>
                 <span className="badge">{t.serviceType||'C2C'}</span>
-                {deliveryBadge(t)}
+                {whatsappEnabled && deliveryBadge(t)}
                 <span className="badge">{userName(t.assigneeId)}</span>
                 {!['Closed','Sent'].includes(t.status) && ageHours(t.createdAt)>=24 && <span className="badge high">SLA {ageHours(t.createdAt)}h</span>}
                 <span className="small ticket-summary">{t.summary||t.message}</span></span>
@@ -473,7 +484,7 @@ export default function Page() {
               <span className="badge">{selected.channel}</span>
               <span className="badge">{selected.serviceType||'C2C'}</span>
               {selected.source && <span className="badge">{selected.source}</span>}
-              {deliveryBadge(selected)}
+              {whatsappEnabled && deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
               {cleanSubject(selected.subject) && <p className="small">Subject: {cleanSubject(selected.subject)}</p>}
 
@@ -523,7 +534,7 @@ export default function Page() {
 
               {selected.status==='Waiting for AWB' && <><hr/>
                 <p className="small">AWB not given. Ask customer, or add AWB manually:</p>
-                <button className="btn" onClick={()=>askAwb(selected)}>Ask AWB on WhatsApp</button>
+                <button className="btn" onClick={()=>askAwb(selected)}>Ask AWB {selected.channel==='Email' ? 'by email' : 'on WhatsApp'}</button>
                 <div className="row"><input placeholder="Enter AWB manually" value={manualAwb} onChange={e=>setManualAwb(e.target.value)} />
                 <button className="btn" onClick={()=>{ if(manualAwb.trim()){ patchTicket(selected,{awb:manualAwb.trim()},'AWB added.'); setManualAwb(''); }}}>Add AWB</button></div></>}
 
@@ -531,7 +542,7 @@ export default function Page() {
               <p className="small">Claude drafts with shipment facts, human edits, human approves send.</p>
               <button className="btn" disabled={busy} onClick={()=>draftWithClaude(selected)}>Draft reply with Claude</button>
               <textarea placeholder="Write or edit reply here..." value={drafts[selected.id]||''} onChange={e=>setDrafts({...drafts,[selected.id]:e.target.value})} />
-              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; connect CHATOMATIC_SEND_WEBHOOK for direct send.') : 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.'}</p>
+              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; connect CHATOMATIC_SEND_WEBHOOK for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; update status here.'}</p>
               <button className="btn primary" onClick={()=>sendReply(selected)}>Send this msg</button>
               {selected.status!=='Closed'
                 ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>

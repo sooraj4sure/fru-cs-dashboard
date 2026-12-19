@@ -4,14 +4,15 @@ import { currentUser } from '@/lib/auth';
 import { list, get, update, addAudit, STORAGE_MODE } from '@/lib/db';
 import { canSeeTicket, resolveAssignee } from '@/lib/tickets';
 import { CATEGORIES, STATUSES, PARTNERS, SERVICE_TYPES } from '@/lib/constants';
+import { whatsappEnabled, ticketVisible } from '@/lib/features';
 
 export async function GET(req) {
   await ensureSeed();
   const user = await currentUser(req);
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
-  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t))
+  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t) && ticketVisible(t))
     .sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  return NextResponse.json({ ok: true, tickets, storage: STORAGE_MODE });
+  return NextResponse.json({ ok: true, tickets, storage: STORAGE_MODE, whatsappEnabled: whatsappEnabled() });
 }
 
 export async function PATCH(req) {
@@ -20,7 +21,7 @@ export async function PATCH(req) {
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const ticket = await get('tickets', body.id);
-  if (!ticket || !canSeeTicket(user, ticket)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
+  if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   const isAdminMgr = ['admin','manager'].includes(user.role);
   const now = new Date().toISOString();
   const patch = { updatedAt: now };

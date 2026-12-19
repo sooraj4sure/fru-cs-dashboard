@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { handleIncoming, logWebhookAttempt } from '@/lib/tickets';
+import { whatsappEnabled } from '@/lib/features';
 
 // Paste this URL in Chatomatic webhook settings:
 //   https://YOUR-CRM-DOMAIN/api/webhooks/chatomatic
@@ -36,6 +37,14 @@ export async function POST(req) {
   const challenge = body?.challenge || body?.hub?.challenge || body?.['hub.challenge'] || body?.validationToken || body?.challange || body?.['hub.challange'];
   if (challenge && !body.message && !body.text && !body.body) {
     return NextResponse.json({ challenge, challange: challenge });
+  }
+  // Mail-only mode (WHATSAPP_ENABLED not "true"): acknowledge so Chatomatic
+  // does not retry, but create no ticket. GET challenge above still works.
+  if (!whatsappEnabled()) {
+    const result = { ok: true, ignored: true, action: 'whatsapp_paused', reason: 'whatsapp_paused' };
+    console.log('[chatomatic-webhook] whatsapp_paused - mail-only mode, no ticket created');
+    await logWebhookAttempt({ at: new Date().toISOString(), body, result });
+    return NextResponse.json(result, { status: 200 });
   }
   if (!secretOk(req)) return NextResponse.json({ ok: false, error: 'Bad webhook secret' }, { status: 401 });
   if (!body || !Object.keys(body).length) {
