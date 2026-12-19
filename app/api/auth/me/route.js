@@ -5,5 +5,5 @@ import { STORAGE_MODE } from '@/lib/db';
 export async function GET(req) {
   await ensureSeed();
   const user = await currentUser(req);
-  return NextResponse.json({ ok: Boolean(user), user, storage: STORAGE_MODE }, { status: user ? 200 : 401 });
+  return NextResponse.json({ ok: Boolean(user), user, storage: STORAGE_MODE, whatsappDirectSend: Boolean(process.env.CHATOMATIC_SEND_WEBHOOK) }, { status: user ? 200 : 401 });
 }

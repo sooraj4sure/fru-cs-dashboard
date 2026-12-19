@@ -18,6 +18,15 @@ const ageHours = (iso) => iso ? Math.floor((Date.now()-new Date(iso))/3600000) :
 const windowLeft = (iso) => { if(!iso) return ''; const ms=new Date(iso)-Date.now(); if(ms<=0) return 'Reply window closed - template needed'; return `Reply window: ${Math.floor(ms/3600000)}h ${Math.floor(ms%3600000/60000)}m left`; };
 const stageOf = (t) => t.status==='Sent'||t.status==='Closed' ? 4 : t.status==='Waiting for AWB' ? 2 : 3;
 
+
+const deliveryBadge = (t) => {
+  if (!t?.deliveryStatus) return null;
+  const map = { sent:['Sent ✓','badge'], delivered:['Delivered ✓✓','badge open'],
+    read:['Read ✓✓','badge delivery-read'], failed:['Failed','badge delivery-failed'] };
+  const [label, cls] = map[t.deliveryStatus] || [t.deliveryStatus, 'badge'];
+  return <span className={cls} title={t.deliveryStatus==='failed' ? (t.deliveryError||'Delivery failed') : ('WhatsApp ' + t.deliveryStatus + (t.deliveryStatusAt ? ' · ' + new Date(t.deliveryStatusAt).toLocaleString() : ''))}>{label}{t.deliveryStatus==='failed' && t.deliveryError ? ': ' + t.deliveryError : ''}</span>;
+};
+
 export default function Page() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -45,6 +54,7 @@ export default function Page() {
   const [newUser, setNewUser] = useState({ name:'', email:'', password:'', role:'agent', categories:[] });
   const [deleteTransfer, setDeleteTransfer] = useState({});
   const [summary, setSummary] = useState(null);
+  const [whatsappDirectSend, setWhatsappDirectSend] = useState(false);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
   const userName = (id) => users.find(u=>u.id===id)?.name || (id ? id : 'Unassigned');
@@ -65,7 +75,7 @@ export default function Page() {
     } catch {}
     setLastUpdated(new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}));
   }
-  useEffect(() => { fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if(d.user) setUser(d.user); setStorage(d.storage||''); setAuthChecked(true); }).catch(()=>setAuthChecked(true)); }, []);
+  useEffect(() => { fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if(d.user) setUser(d.user); setStorage(d.storage||''); setWhatsappDirectSend(Boolean(d.whatsappDirectSend)); setAuthChecked(true); }).catch(()=>setAuthChecked(true)); }, []);
   useEffect(() => { if (user) loadAll(); }, [user?.id]);
   useEffect(() => { if (!user || !auto) return; const id=setInterval(loadAll,15000); return ()=>clearInterval(id); }, [user?.id, auto]);
 
@@ -73,7 +83,7 @@ export default function Page() {
     e.preventDefault(); setBusy(true);
     const r = await fetch('/api/auth/login', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(login) });
     const d = await r.json(); setBusy(false);
-    if (d.ok) { setUser(d.user); setNotice('Welcome, ' + d.user.name); } else setNotice(d.error || 'Login failed');
+    if (d.ok) { setUser(d.user); setNotice('Welcome, ' + d.user.name); fetch('/api/auth/me').then(r=>r.json()).then(m=>setWhatsappDirectSend(Boolean(m.whatsappDirectSend))).catch(()=>{}); } else setNotice(d.error || 'Login failed');
   }
   async function doLogout() { await fetch('/api/auth/logout', {method:'POST'}); setUser(null); setTickets([]); }
 
@@ -135,17 +145,33 @@ export default function Page() {
   async function sendReply(t) {
     const msg = drafts[t.id] || '';
     if (!msg.trim()) { setNotice('First draft or write the reply, then send.'); return; }
-    if (t.channel==='Email') {
+    if (t.channel==='Email' || whatsappDirectSend) {
       const r = await fetch('/api/tickets/reply', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id,message:msg}) });
       const d = await r.json();
       if (!d.ok) { setNotice(d.error); return; }
-      if (d.mode==='n8n-email-sent') { setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y)); setNotice('Email reply sent through n8n.'); }
-      else { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(t.subject||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
-        setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y)); setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
+      setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
+      if (d.mode==='chatomatic-whatsapp-sent') setNotice('WhatsApp message sent directly to customer from dashboard.');
+      else if (d.mode==='n8n-email-sent') setNotice('Email reply sent through n8n.');
+      else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(t.subject||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
+        setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
+      else { window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
+        setNotice('Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.'); }
     } else {
       window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
-      await patchTicket(t, { status:'Sent', sentMessage:msg }, 'WhatsApp opened with final edited message prefilled. Press send in WhatsApp.');
+      await patchTicket(t, { status:'Sent', sentMessage:msg }, 'Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.');
     }
+  }
+  async function askAwb(t) {
+    if (!whatsappDirectSend) {
+      window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(ASK_AWB),'_blank');
+      setNotice('Manual mode: WhatsApp opened with Ask-AWB message prefilled. Press send in WhatsApp.');
+      return;
+    }
+    const r = await fetch('/api/tickets/reply', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id,message:ASK_AWB,kind:'ask_awb'}) });
+    const d = await r.json();
+    if (!d.ok) { setNotice(d.error); return; }
+    setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
+    setNotice(d.mode==='chatomatic-whatsapp-sent' ? 'Ask-AWB WhatsApp message sent directly to customer.' : 'Ask-AWB message recorded in manual mode.');
   }
   async function refreshTracking(t) {
     setBusy(true);
@@ -268,6 +294,7 @@ export default function Page() {
                 {t.priority==='High' && <span className="badge high">High</span>}
                 <span className="badge">{t.channel}</span>
                 <span className="badge">{t.serviceType||'C2C'}</span>
+                {deliveryBadge(t)}
                 <span className="badge">{userName(t.assigneeId)}</span>
                 {!['Closed','Sent'].includes(t.status) && ageHours(t.createdAt)>=24 && <span className="badge high">SLA {ageHours(t.createdAt)}h</span>}
                 <span className="small ticket-summary">{t.summary||t.message}</span></span>
@@ -289,6 +316,7 @@ export default function Page() {
               <span className="badge">{selected.channel}</span>
               <span className="badge">{selected.serviceType||'C2C'}</span>
               {selected.source && <span className="badge">{selected.source}</span>}
+              {deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
               {selected.subject && <p className="small">Subject: {selected.subject}</p>}
 
@@ -337,7 +365,7 @@ export default function Page() {
 
               {selected.status==='Waiting for AWB' && <><hr/>
                 <p className="small">AWB not given. Ask customer, or add AWB manually:</p>
-                <button className="btn" onClick={()=>window.open('https://wa.me/'+String(selected.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(ASK_AWB),'_blank')}>Ask AWB on WhatsApp</button>
+                <button className="btn" onClick={()=>askAwb(selected)}>Ask AWB on WhatsApp</button>
                 <div className="row"><input placeholder="Enter AWB manually" value={manualAwb} onChange={e=>setManualAwb(e.target.value)} />
                 <button className="btn" onClick={()=>{ if(manualAwb.trim()){ patchTicket(selected,{awb:manualAwb.trim()},'AWB added.'); setManualAwb(''); }}}>Add AWB</button></div></>}
 
@@ -345,6 +373,7 @@ export default function Page() {
               <p className="small">Claude drafts with shipment facts, human edits, human approves send.</p>
               <button className="btn" disabled={busy} onClick={()=>draftWithClaude(selected)}>Draft reply with Claude</button>
               <textarea placeholder="Write or edit reply here..." value={drafts[selected.id]||''} onChange={e=>setDrafts({...drafts,[selected.id]:e.target.value})} />
+              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; connect CHATOMATIC_SEND_WEBHOOK for direct send.') : 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.'}</p>
               <button className="btn primary" onClick={()=>sendReply(selected)}>Send this msg</button>
               {selected.status!=='Closed'
                 ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>

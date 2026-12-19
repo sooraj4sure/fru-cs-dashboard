@@ -7,10 +7,24 @@ export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
-  const { id, message } = await req.json().catch(() => ({}));
+  const { id, message, kind } = await req.json().catch(() => ({}));
   const ticket = await get('tickets', id);
   if (!ticket || !canSeeTicket(user, ticket)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   let mode = 'manual';
+  let outgoingMessageId = '';
+  if (ticket.channel === 'WhatsApp' && process.env.CHATOMATIC_SEND_WEBHOOK) {
+    try {
+      const res = await fetch(process.env.CHATOMATIC_SEND_WEBHOOK, { method: 'POST',
+        headers: { 'content-type': 'application/json', ...(process.env.CHATOMATIC_SEND_SECRET ? { 'x-webhook-secret': process.env.CHATOMATIC_SEND_SECRET } : {}) },
+        body: JSON.stringify({ ticketId: id, to: ticket.phone, message, awb: ticket.awb,
+          category: ticket.category, serviceType: ticket.serviceType || 'C2C', client: ticket.client }) });
+      if (!res.ok) throw new Error('Chatomatic send webhook ' + res.status);
+      mode = 'chatomatic-whatsapp-sent';
+      const data = await res.json().catch(() => null);
+      outgoingMessageId = String(data?.messages?.[0]?.id || data?.messageId || data?.message_id ||
+        data?.wamid || data?.id || data?.data?.messages?.[0]?.id || data?.data?.id || '');
+    } catch (e) { return NextResponse.json({ ok: false, error: 'WhatsApp direct send failed: ' + e.message }, { status: 502 }); }
+  }
   if (ticket.channel === 'Email' && process.env.N8N_EMAIL_SEND_WEBHOOK) {
     try {
       const res = await fetch(process.env.N8N_EMAIL_SEND_WEBHOOK, { method: 'POST',
@@ -22,8 +36,11 @@ export async function POST(req) {
     } catch (e) { return NextResponse.json({ ok: false, error: 'n8n email send failed: ' + e.message }, { status: 502 }); }
   }
   const now = new Date().toISOString();
-  const updated = await update('tickets', id, { status: 'Sent', sentMessage: message, updatedAt: now,
-    history: [...(ticket.history||[]), { at: now, actor: user.email, action: 'reply-sent', details: mode + ': ' + String(message).slice(0,120) }] });
-  await addAudit(user, 'reply-sent', id, mode);
+  const isAskAwb = kind === 'ask_awb';
+  const updated = await update('tickets', id, { status: isAskAwb ? ticket.status : 'Sent', sentMessage: message, updatedAt: now,
+    ...(mode === 'chatomatic-whatsapp-sent' ? { deliveryStatus: 'sent', deliveryStatusAt: now, deliveryError: '',
+      ...(outgoingMessageId ? { outgoingMessageId } : {}) } : {}),
+    history: [...(ticket.history||[]), { at: now, actor: user.email, action: isAskAwb ? 'ask-awb-sent' : 'reply-sent', details: mode + ': ' + String(message).slice(0,120) }] });
+  await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id, mode);
   return NextResponse.json({ ok: true, mode, ticket: updated });
 }

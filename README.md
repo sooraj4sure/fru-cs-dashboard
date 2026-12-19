@@ -24,7 +24,9 @@ Seeded automatically on first run if users collection is empty:
   leave toggle, backup user, owner mapping.
 - Shipment status card per ticket with Refresh (Delhivery API or demo).
 - Claude draft with shipment facts, editable, human approves send.
-  WhatsApp opens wa.me prefilled; email sends via n8n webhook if set.
+  WhatsApp sends directly from dashboard when CHATOMATIC_SEND_WEBHOOK is set
+  (preferred: n8n webhook forwarding to Chatomatic); otherwise Send opens
+  wa.me prefilled for manual sending. Email sends via n8n webhook if set.
 
 ## MongoDB Atlas setup
 1. mongodb.com/atlas -> free cluster (Mumbai region if available).
@@ -41,7 +43,8 @@ temporary - always set MONGODB_URI there.
 See .env.example: MONGODB_URI, MONGODB_DB, SESSION_SECRET (long random),
 ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL=https://api.mwapi.dev,
 ANTHROPIC_MODEL=claude-haiku-5-5, CHATOMATIC_WEBHOOK_SECRET (optional),
-EMAIL_WEBHOOK_SECRET, N8N_EMAIL_SEND_WEBHOOK, DELHIVERY_API_TOKEN_C2C,
+EMAIL_WEBHOOK_SECRET, N8N_EMAIL_SEND_WEBHOOK, CHATOMATIC_SEND_WEBHOOK,
+CHATOMATIC_SEND_SECRET, DELHIVERY_API_TOKEN_C2C,
 DELHIVERY_API_TOKEN_B2B, DELHIVERY_API_TOKEN_B2C, DELHIVERY_API_TOKEN (fallback).
 
 ## Run locally
@@ -54,11 +57,51 @@ npm run dev                  # http://localhost:3000
 2. Add all env variables above before/with deploy, then redeploy.
 3. Chatomatic webhook URL:
    https://YOUR-PROJECT.vercel.app/api/webhooks/chatomatic
-   Tick only Incoming Messages. Verification challenge (including
+   Tick Incoming Messages, plus Sent / Delivered / Read / Failed if you
+   want WhatsApp delivery ticks on tickets (these are status notifications
+   to the dashboard, not send commands; they update deliveryStatus on the
+   matching Sent ticket and never create tickets). Verification challenge (including
    Chatomatic's "challange" spelling) is echoed by the endpoint.
    Note: adding ?secret= to the Chatomatic URL broke their verification
    earlier, so keep the URL plain and leave CHATOMATIC_WEBHOOK_SECRET
    unset unless Chatomatic confirms header support.
+
+## Direct WhatsApp send from dashboard
+Goal: support presses **Send this msg** in the dashboard and the approved
+message goes directly to the customer on WhatsApp (not only read/manual).
+Chatomatic's public send API endpoint/auth is NOT confirmed yet, so the
+dashboard uses a configurable adapter and does not invent an endpoint:
+
+- Set `CHATOMATIC_SEND_WEBHOOK` to an n8n Production webhook URL that
+  forwards to the Chatomatic send API/automation (preferred), or to a
+  confirmed Chatomatic send endpoint if Chatomatic provides one.
+- Optional `CHATOMATIC_SEND_SECRET`: dashboard sends it as
+  `x-webhook-secret` header; n8n Workflow 04 validates the same value.
+- Dashboard POSTs JSON: `{ ticketId, to, message, awb, category,
+  serviceType, client }` where `to` is the customer phone.
+- Success (2xx) marks ticket Sent with mode `chatomatic-whatsapp-sent`.
+  Failure/non-2xx returns 502 and ticket is NOT marked Sent.
+- Ask-AWB button uses the same direct path when configured and keeps the
+  ticket in Waiting for AWB. Without `CHATOMATIC_SEND_WEBHOOK`, dashboard
+  stays in manual mode: Send/Ask-AWB opens wa.me prefilled.
+- n8n template: `04-fru-whatsapp-send-via-chatomatic.json`
+  (Webhook -> validate secret/normalize -> HTTP Request placeholder ->
+  Respond). Replace the placeholder Chatomatic endpoint/auth/payload only
+  after Chatomatic confirms them, publish, copy Production URL into
+  `CHATOMATIC_SEND_WEBHOOK`, redeploy.
+
+Ask the Chatomatic manager exactly:
+1. What is the send-message API endpoint for our number/account?
+2. What auth is required (API key/token/header name), and where do we get it?
+3. What is the exact JSON payload for a text message (phone format with
+   country code? message field name? any channel/inbox/conversation ID)?
+4. 24-hour window rules: can we send free-form text only inside the
+   customer-service window? Outside it, which approved template is needed?
+5. How are delivery/read/failed statuses returned - API response and/or
+   webhook? Which webhook events should we enable for sent/delivered/read/failed?
+6. Rate limits and whether the same number can receive via webhook and send
+   via API at the same time.
+
 
 ## Email via n8n
 Inbound workflow:
