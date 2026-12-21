@@ -133,8 +133,8 @@ export default function AwbMaster({ setNotice, onChanged }) {
       <h3>Test courier APIs</h3>
       <div className="chart-sub">Manager/Admin only. AWB starting 36 tries all 3 Delhivery accounts first, 15 tries Xpressbees
         accounts first; not found on one account automatically tries the next account/courier.
-        Xpressbees token generation + headers follow official docs; tracking tries AirWayBillNO/AWBNo body variants, then bulk fallback,
-        and shows each Xpressbees response (sanitized) so empty vs validation vs wrong-account is visible. No secrets are shown.</div>
+        Xpressbees token generation + headers follow official docs; tracking body {"AWBNumber"} was verified live
+        on 21 Dec 2026. Each Xpressbees response is shown (sanitized) so not-found vs wrong-account is visible. No secrets are shown.</div>
       <div className="row">
         <label>Test AWB (one 36... and one 15... recommended)
           <input placeholder="3617... or 15..." value={testAwb} onChange={e => setTestAwb(e.target.value)} /></label>
