@@ -236,8 +236,16 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
 2. If no file is uploaded today (IST) by `AWB_UPLOAD_CUTOFF_HOUR` (default 12),
    AWB Master + Admin show an alert banner and the evening summary email
    carries an ALERT line.
-3. Tracking refresh: **Refresh all** button, per-row refresh, and Vercel Cron
-   `/api/cron/awb-refresh` at 7/10/13/16 IST (same `CRON_SECRET`). Rows are
+3. Tracking refresh: **Refresh all** button (anytime), per-row refresh, and
+   Vercel Cron `/api/cron/awb-refresh` once daily at 10:00 IST
+   ("30 4 * * *" UTC, same `CRON_SECRET`). Vercel Hobby accounts are limited
+   to daily cron jobs, so more frequent auto-refresh runs from n8n instead:
+   import `05-fru-awb-refresh-schedule.json` (Schedule Trigger every 3 hours
+   -> POST /api/cron/awb-refresh with header
+   `Authorization: Bearer <CRON_SECRET>`; replace
+   `REPLACE_WITH_CRON_SECRET` with the same secret set in Vercel, then
+   Publish/Activate the workflow). Evening summary cron stays daily
+   19:00 IST. Rows are
    divided into stages: Booked, In Transit, Out for Delivery, Delivered, NDR,
    RTO, Delayed, Exception, Unknown. Search/filter by AWB, client, order,
    phone, stage, vendor, type, client and booking date.

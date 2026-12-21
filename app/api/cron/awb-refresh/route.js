@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { refreshAwbRows } from '@/lib/awb';
 
-// Vercel Cron: daytime IST refresh (see vercel.json). Same CRON_SECRET
-// pattern as the evening summary cron.
+// Vercel Cron: once daily on Hobby plan (see vercel.json), 10:00 IST.
+// Same CRON_SECRET pattern as the evening summary cron. POST is accepted
+// too so the optional n8n 3-hourly schedule can call the same endpoint.
 export async function GET(req) {
   const secret = process.env.CRON_SECRET;
   if (secret) {
@@ -18,4 +19,8 @@ export async function GET(req) {
   } catch (e) {
     return NextResponse.json({ ok: false, error: 'AWB refresh failed: ' + e.message }, { status: 502 });
   }
+}
+
+export async function POST(req) {
+  return GET(req);
 }
