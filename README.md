@@ -300,7 +300,7 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    adapter is connected. If a Delhivery token is missing, refresh returns
    labelled demo status and raises no anomaly tickets from demo data.
 
-## Multi-courier tracking: 2 Delhivery + 2 Xpressbees accounts
+## Multi-courier tracking: 3 Delhivery + 2 Xpressbees accounts
 
 One shared tracking service (`lib/courier.js`) is used by AWB Master refresh,
 ticket tracking refresh and AI-draft shipment facts. Routing by AWB prefix:
@@ -323,9 +323,14 @@ to per-AWB summary tracking (`GetShipmentAuditLog`) and full routing.
 Env vars (Vercel, then redeploy; never share values in chat/screenshots):
 
 - Delhivery account 1 (C2C, already live): `DELHIVERY_API_TOKEN_C2C`
-- Delhivery account 2: `DELHIVERY_API_TOKEN_2` (or `DELHIVERY_API_TOKEN_B2B`
-  / `DELHIVERY_API_TOKEN_B2C` if that is the second client's type;
-  `DELHIVERY_API_TOKEN` remains an optional extra/default)
+- Delhivery account 2: `DELHIVERY_API_TOKEN_2`
+- Delhivery account 3: `DELHIVERY_API_TOKEN_3`
+  (`DELHIVERY_API_TOKEN_B2B` / `DELHIVERY_API_TOKEN_B2C` also work if that is
+  a client's type, and `DELHIVERY_API_TOKEN` remains an optional
+  extra/default; the same token value under two env names is tried only once.
+  FR U has 3 Delhivery accounts: a 36-prefix AWB tries all three, preferred
+  service-type client first, then Xpressbees 1/2; a 15-prefix AWB tries
+  Xpressbees first, then all three Delhivery accounts.)
 - Xpressbees account 1: `XPRESSBEES_1_USERNAME`, `XPRESSBEES_1_PASSWORD`,
   `XPRESSBEES_1_SECRET_KEY`, `XPRESSBEES_1_XB_KEY`
 - Xpressbees account 2: `XPRESSBEES_2_USERNAME`, `XPRESSBEES_2_PASSWORD`,

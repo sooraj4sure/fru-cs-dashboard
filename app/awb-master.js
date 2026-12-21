@@ -131,7 +131,7 @@ export default function AwbMaster({ setNotice, onChanged }) {
 
     <div className="card">
       <h3>Test courier APIs</h3>
-      <div className="chart-sub">Manager/Admin only. AWB starting 36 tries Delhivery accounts first, 15 tries Xpressbees
+      <div className="chart-sub">Manager/Admin only. AWB starting 36 tries all 3 Delhivery accounts first, 15 tries Xpressbees
         accounts first; not found on one account automatically tries the next account/courier.
         Xpressbees token generation + headers follow official docs; tracking body is unverified until a real 15-prefix AWB succeeds here. No secrets are shown.</div>
       <div className="row">
@@ -142,7 +142,7 @@ export default function AwbMaster({ setNotice, onChanged }) {
       {diag && <div className="summary" style={{ marginTop: 10 }}>
         <b>Accounts:</b>
         <ul className="awb-errors">{diag.accounts.map(a => (
-          <li key={a.id}>{a.label}: {a.configured ? 'configured' : a.partiallyConfigured ? 'partially configured' : 'not configured'}
+          <li key={a.id}>{a.label}: {a.configured ? 'configured' : a.duplicate ? 'same token as another Delhivery env (tried once)' : a.partiallyConfigured ? 'partially configured' : 'not configured'}
             {!a.configured && a.missingEnv?.length ? ' - missing ' + a.missingEnv.join(', ') : ''}
             {a.envName ? ' (' + a.envName + ')' : ''}</li>))}</ul>
         {diag.tokenTests.length > 0 && <><b>Xpressbees token tests:</b>
