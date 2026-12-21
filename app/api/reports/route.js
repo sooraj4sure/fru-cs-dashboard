@@ -11,7 +11,7 @@ export async function GET(req) {
   const [users, tickets] = await Promise.all([list('users'), list('tickets')]);
   const now = Date.now(), day = 86400000;
   const visible = tickets.filter(ticketVisible);
-  const active = visible.filter(t => !t.deletedAt);
+  const active = visible.filter(t => !t.deletedAt && !t.ignoredAt);
   const perUser = users.filter(u => u.active !== false && !u.deletedAt).map(u => {
     const mine = active.filter(t => t.assigneeId === u.id);
     const completed = active.filter(t => t.completedBy === u.id || (t.assigneeId === u.id && t.status === 'Closed'));
@@ -30,5 +30,6 @@ export async function GET(req) {
       unassigned: active.filter(t=>!t.assigneeId && !['Closed','Sent'].includes(t.status)).length,
       waitingAwb: active.filter(t=>t.status==='Waiting for AWB').length,
       high: active.filter(t=>t.priority==='High' && !['Closed','Sent'].includes(t.status)).length,
-      closed: active.filter(t=>t.status==='Closed').length, deleted: visible.filter(t=>t.deletedAt).length } });
+      closed: active.filter(t=>t.status==='Closed').length, deleted: visible.filter(t=>t.deletedAt).length,
+      ignored: visible.filter(t=>t.ignoredAt && !t.deletedAt).length } });
 }

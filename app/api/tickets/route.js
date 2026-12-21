@@ -10,7 +10,7 @@ export async function GET(req) {
   await ensureSeed();
   const user = await currentUser(req);
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
-  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t) && ticketVisible(t))
+  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t) && ticketVisible(t) && !t.ignoredAt)
     .sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return NextResponse.json({ ok: true, tickets, storage: STORAGE_MODE, whatsappEnabled: whatsappEnabled() });
 }
@@ -21,17 +21,59 @@ export async function PATCH(req) {
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const ticket = await get('tickets', body.id);
-  if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   const isAdminMgr = ['admin','manager'].includes(user.role);
+  if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || (ticket.ignoredAt && !isAdminMgr)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   const now = new Date().toISOString();
   const patch = { updatedAt: now };
   const history = [...(ticket.history || [])];
   const log = (action, details='') => history.push({ at: now, actor: user.email, action, details });
+  let auditAction = 'ticket-patch';
+  let auditDetails = '';
+
+  // Ignore: any viewer (agent included) can ignore a ticket they can see.
+  // It leaves every normal queue/KPI/report immediately and is visible
+  // only to Admin/Manager in Admin > Ignored tickets. Distinct from
+  // Closed and Deleted; original status is preserved for restore.
+  if (body.ignore === true) {
+    if (ticket.deletedAt) return NextResponse.json({ ok: false, error: 'Deleted ticket cannot be ignored' }, { status: 400 });
+    if (ticket.ignoredAt) return NextResponse.json({ ok: false, error: 'Ticket is already ignored' }, { status: 409 });
+    const reason = String(body.ignoreReason || '').trim().slice(0, 300);
+    patch.ignoredAt = now; patch.ignoredBy = user.id; patch.ignoredByName = user.name;
+    patch.ignoredByEmail = user.email; patch.ignoreReason = reason;
+    log('ignored', reason || 'Ignored by ' + user.name);
+    auditAction = 'ticket-ignored'; auditDetails = reason;
+  }
+  // Add back from Ignored: Admin/Manager only, note required, saved to
+  // internal notes + history with who restored it.
+  if (body.restoreIgnored === true) {
+    if (!isAdminMgr) return NextResponse.json({ ok: false, error: 'Only admin/manager can restore ignored tickets' }, { status: 403 });
+    if (!ticket.ignoredAt) return NextResponse.json({ ok: false, error: 'Ticket is not ignored' }, { status: 400 });
+    const note = String(body.restoreNote || '').trim().slice(0, 500);
+    if (!note) return NextResponse.json({ ok: false, error: 'Restore note is required' }, { status: 400 });
+    patch.ignoredAt = ''; patch.ignoredBy = ''; patch.ignoredByName = ''; patch.ignoredByEmail = ''; patch.ignoreReason = '';
+    patch.restoredFromIgnoredAt = now; patch.restoredFromIgnoredBy = user.id;
+    patch.notes = [...(ticket.notes || []), { at: now, by: user.name, email: user.email, text: 'Restored from Ignored: ' + note }];
+    log('restored-from-ignored', note);
+    auditAction = 'ticket-restored-from-ignored'; auditDetails = note;
+  }
+  if (ticket.ignoredAt && body.ignore !== true && body.restoreIgnored !== true && body.deleted !== true) {
+    return NextResponse.json({ ok: false, error: 'Ticket is ignored. Restore it from Admin > Ignored tickets first.' }, { status: 409 });
+  }
 
   if (body.deleted !== undefined) {
     if (!isAdminMgr) return NextResponse.json({ ok: false, error: 'Only admin/manager can delete or restore' }, { status: 403 });
+    const fromIgnored = Boolean(ticket.ignoredAt && body.deleted);
     patch.deletedAt = body.deleted ? now : '';
-    log(body.deleted ? 'deleted' : 'restored');
+    if (fromIgnored) {
+      // Move to Trash proper: clear ignored flag so it shows in Trash,
+      // history/audit keep the ignored origin.
+      patch.ignoredAt = ''; patch.ignoredBy = ''; patch.ignoredByName = ''; patch.ignoredByEmail = ''; patch.ignoreReason = '';
+      log('deleted-from-ignored', ticket.ignoreReason || '');
+      auditAction = 'ticket-deleted-from-ignored'; auditDetails = ticket.ignoreReason || '';
+    } else {
+      log(body.deleted ? 'deleted' : 'restored');
+      auditAction = body.deleted ? 'ticket-deleted' : 'ticket-restored-from-trash';
+    }
   }
   if (body.category && CATEGORIES.includes(body.category) && body.category !== ticket.category) {
     if (!isAdminMgr && ticket.assigneeId && ticket.assigneeId !== user.id) return NextResponse.json({ ok: false, error: 'Not allowed' }, { status: 403 });
@@ -70,11 +112,11 @@ export async function PATCH(req) {
   }
   if (body.sentMessage !== undefined) { patch.sentMessage = body.sentMessage; log('reply-sent', String(body.sentMessage).slice(0,120)); }
   if (body.note) {
-    patch.notes = [...(ticket.notes || []), { at: now, by: user.name, email: user.email, text: String(body.note) }];
+    patch.notes = [...(patch.notes || ticket.notes || []), { at: now, by: user.name, email: user.email, text: String(body.note) }];
     log('note-added', String(body.note).slice(0,120));
   }
   patch.history = history;
   const updated = await update('tickets', ticket.id, patch);
-  await addAudit(user, 'ticket-patch', ticket.id, history[history.length-1]?.action || 'updated');
+  await addAudit(user, auditAction, ticket.id, auditDetails || history[history.length-1]?.action || 'updated');
   return NextResponse.json({ ok: true, ticket: updated });
 }

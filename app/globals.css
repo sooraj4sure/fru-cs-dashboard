@@ -326,3 +326,6 @@ tbody tr:hover{background:#f2f6fa}
 .awb-row{cursor:pointer}
 .awb-row:hover{background:#f4f7fa}
 @media(max-width:900px){.awb-filters{grid-template-columns:1fr 1fr}}
+.ignore-box{display:inline-flex;gap:7px;align-items:center;flex-wrap:wrap;margin:2px 6px 2px 0}
+.ignore-box input{width:200px;margin:2px 0}
+.delete-user input{width:210px;margin:2px 0}

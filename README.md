@@ -127,6 +127,23 @@ Ask the Chatomatic manager exactly:
    via API at the same time.
 
 
+## Ignore ticket (agent queue cleanup)
+
+Every ticket viewer (agents included) sees an **Ignore ticket** button on
+the ticket, with an optional reason. Ignoring removes the ticket
+immediately from all normal queues, lists, KPIs, graphs, reports and
+evening-summary open counts. Ignored is a distinct state from Closed and
+Deleted (`ignoredAt` / `ignoredBy` / `ignoreReason`; original status is
+preserved). Only **Admin/Manager** can see ignored tickets, under
+**Admin → Ignored tickets**, with who ignored it, when, category, AWB,
+subject and reason. From there Admin/Manager can **Add back to queue**
+(a restore note is required and is saved to the ticket's internal notes
+and history with who restored it) or **Delete** it to Trash. Agents
+cannot list, restore or delete ignored tickets — enforced server-side,
+not just hidden in the UI. Ignore / restore / delete-from-ignored all
+write audit entries. The evening summary shows the ignored count
+separately.
+
 ## Email via n8n
 Inbound workflow:
 1. Gmail Trigger / Microsoft Outlook Trigger on support mailbox.
@@ -135,6 +152,27 @@ Inbound workflow:
    JSON body: { from, subject, text, html, messageId, threadId }
    (map from trigger output fields).
 3. Ticket appears in dashboard with AI category + assignee.
+
+**Strict single-AWB email filter (default ON).** care@ also receives many
+info/status mails, so only a mail containing **exactly one unique AWB
+starting with 15 (Xpressbees) or 36 (Delhivery)** becomes a ticket. The
+same AWB repeated in subject and body counts once. A mail with no such
+AWB, or with 2+ different AWBs (e.g. a status mail listing 10-20
+shipments), creates **no ticket**; the webhook returns HTTP 200
+`{ok:true, ignored:true, reason:"no_awb"|"multiple_awbs", awbCount}` so
+n8n does not retry or error. AWB shape is 11-18 digits with digit
+boundaries, so 10-digit phone-like numbers, pincodes, dates, amounts and
+15/36 sequences buried inside longer order/reference numbers do not
+count. The ticket stores the verified AWB and courier hint from the
+prefix (36 Delhivery, 15 Xpressbees). Skipped mails are logged
+(sender, subject, reason, AWB count, first few AWBs, short snippet; no
+full body; latest 500 retained) under **Admin → Skipped mails**
+(Manager/Admin only), and the evening summary reports how many info
+mails were filtered that day. Booking-form tickets and WhatsApp
+mail-only behaviour are unaffected; existing tickets are untouched.
+Set `EMAIL_REQUIRE_SINGLE_AWB=false` in Vercel and redeploy to restore
+the old behaviour (every mail becomes a ticket).
+
 Reply workflow:
 1. Webhook node in n8n (POST), copy its Production URL into
    N8N_EMAIL_SEND_WEBHOOK env and redeploy.

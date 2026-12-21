@@ -149,6 +149,10 @@ export default function Page() {
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [awbInfo, setAwbInfo] = useState(null);
+  const [skippedMails, setSkippedMails] = useState(null);
+  const [ignoredTickets, setIgnoredTickets] = useState([]);
+  const [ignoreReason, setIgnoreReason] = useState('');
+  const [restoreNotes, setRestoreNotes] = useState({});
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
@@ -162,8 +166,10 @@ export default function Page() {
       if (u.users) setUsers(u.users);
       if (s.categoryOwners) setOwners(s.categoryOwners);
       if (isAdminMgr) {
-        const [rRes, aRes, wRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit'), fetch('/api/awb-master')]);
-        const r = await rRes.json(), a = await aRes.json(), w = await wRes.json().catch(()=>({}));
+        const [rRes, aRes, wRes, skRes, igRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit'), fetch('/api/awb-master'), fetch('/api/admin/skipped-mails'), fetch('/api/admin/ignored-tickets')]);
+        const r = await rRes.json(), a = await aRes.json(), w = await wRes.json().catch(()=>({})), sk = await skRes.json().catch(()=>({})), ig = await igRes.json().catch(()=>({}));
+        if (sk.ok) setSkippedMails(sk);
+        if (ig.ok) setIgnoredTickets(ig.tickets || []);
         if (r.ok) setReports(r);
         if (a.audit) setAudit(a.audit);
         if (w.ok) setAwbInfo({ alert: w.alert, unsolved: w.proactive?.unsolvedCount || 0, total: w.rows?.length || 0 });
@@ -184,9 +190,9 @@ export default function Page() {
   }
   async function doLogout() { await fetch('/api/auth/logout', {method:'POST'}); setUser(null); setTickets([]); }
 
-  const selected = tickets.find(t=>t.id===selectedId) || tickets.find(t=>!t.deletedAt) || tickets[0];
+  const selected = tickets.find(t=>t.id===selectedId && !t.ignoredAt) || tickets.find(t=>!t.deletedAt && !t.ignoredAt) || tickets.find(t=>!t.ignoredAt);
   const counts = useMemo(() => ({
-    open: tickets.filter(t=>!t.deletedAt && !['Closed','Sent'].includes(t.status)).length,
+    open: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && !['Closed','Sent'].includes(t.status)).length,
     waitAwb: tickets.filter(t=>!t.deletedAt && t.status==='Waiting for AWB').length,
     high: tickets.filter(t=>!t.deletedAt && t.priority==='High' && !['Closed','Sent'].includes(t.status)).length,
     unassigned: tickets.filter(t=>!t.deletedAt && !t.assigneeId && !['Closed','Sent'].includes(t.status)).length,
@@ -196,7 +202,7 @@ export default function Page() {
 
 
   const chartData = useMemo(() => {
-    const live = tickets.filter(t => !t.deletedAt);
+    const live = tickets.filter(t => !t.deletedAt && !t.ignoredAt);
     const open = live.filter(t => !['Closed','Sent'].includes(t.status));
     const byCategory = CATEGORIES.map(c => ({ label: c, value: open.filter(t => t.category === c).length }))
       .filter(d => d.value > 0).sort((a, b) => b.value - a.value).slice(0, 7);
@@ -219,7 +225,7 @@ export default function Page() {
 
   const visible = tickets.filter(t => {
     if (filter==='Trash') { if(!t.deletedAt) return false; }
-    else if (t.deletedAt) return false;
+    else if (t.deletedAt || t.ignoredAt) return false;
     else if (filter==='My Tasks' && t.assigneeId!==user?.id) return false;
     else if (filter==='Unassigned' && t.assigneeId) return false;
     else if (filter==='Waiting' && t.status!=='Waiting') return false;
@@ -234,9 +240,36 @@ export default function Page() {
     const r = await fetch('/api/tickets', { method:'PATCH', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id, ...body}) });
     const d = await r.json();
     if (!d.ok) { setNotice(d.error || 'Update failed'); return; }
-    setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
+    if (d.ticket?.ignoredAt) {
+      setTickets(x=>{ const rest=x.filter(y=>y.id!==t.id);
+        setSelectedId(cur=>cur===t.id ? (rest.find(y=>!y.deletedAt)?.id || rest[0]?.id || '') : cur); return rest; });
+    } else setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
     if (msg) setNotice(msg);
     if (isAdminMgr) loadAll();
+  }
+  async function ignoreTicket(t) {
+    await patchTicket(t, { ignore:true, ignoreReason:ignoreReason.trim() }, 'Ticket ignored. It is removed from your queue; Admin/Manager can review it under Admin > Ignored tickets.');
+    setIgnoreReason('');
+  }
+  async function restoreIgnored(t) {
+    const note = (restoreNotes[t.id] || '').trim();
+    if (!note) { setNotice('Restore note is required to add the ticket back.'); return; }
+    const r = await fetch('/api/tickets', { method:'PATCH', headers:{'content-type':'application/json'},
+      body:JSON.stringify({ id:t.id, restoreIgnored:true, restoreNote:note }) });
+    const d = await r.json();
+    if (!d.ok) { setNotice(d.error || 'Restore failed'); return; }
+    setRestoreNotes(x=>({ ...x, [t.id]:'' }));
+    setNotice('Ticket added back to queue with your note.');
+    loadAll();
+  }
+  async function deleteIgnored(t) {
+    if (!window.confirm(`Delete ignored ticket ${t.id} (${t.client}, AWB ${t.awb})? It will move to Trash.`)) return;
+    const r = await fetch('/api/tickets', { method:'PATCH', headers:{'content-type':'application/json'},
+      body:JSON.stringify({ id:t.id, deleted:true }) });
+    const d = await r.json();
+    if (!d.ok) { setNotice(d.error || 'Delete failed'); return; }
+    setNotice('Ignored ticket moved to Trash.');
+    loadAll();
   }
   async function simulate() {
     setBusy(true);
@@ -553,6 +586,9 @@ export default function Page() {
               {selected.status!=='Closed'
                 ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>
                 : <button className="btn" onClick={()=>patchTicket(selected,{status:selected.awb==='AWB pending'?'Waiting for AWB':'Waiting'},'Ticket reopened.')}>Reopen ticket</button>}
+              {!selected.deletedAt && <span className="ignore-box">
+                <input placeholder="Ignore reason (optional)" value={ignoreReason} onChange={e=>setIgnoreReason(e.target.value)} />
+                <button className="btn" onClick={()=>ignoreTicket(selected)}>Ignore ticket</button></span>}
               {isAdminMgr && !selected.deletedAt && <button className="btn danger" onClick={()=>patchTicket(selected,{deleted:true},'Ticket moved to Trash.')}>Delete ticket</button>}
               {isAdminMgr && selected.deletedAt && <button className="btn" onClick={()=>patchTicket(selected,{deleted:false},'Ticket restored.')}>Restore ticket</button>}
               {selected.sentMessage && <p className="small">Last sent/opened message: {selected.sentMessage}</p>}
@@ -585,7 +621,7 @@ export default function Page() {
             <button className="btn" style={{marginLeft:10}} onClick={()=>goTab('awb')}>Open AWB Master</button>
           </div>)}
         <div className="kpis">
-          {[['Total tickets',reports?.totals.tickets],['Open',reports?.totals.open],['Unassigned',reports?.totals.unassigned],['Waiting AWB',reports?.totals.waitingAwb],['High priority',reports?.totals.high],['Closed',reports?.totals.closed]].map(([l,n],i)=>(
+          {[['Total tickets',reports?.totals.tickets],['Open',reports?.totals.open],['Unassigned',reports?.totals.unassigned],['Waiting AWB',reports?.totals.waitingAwb],['High priority',reports?.totals.high],['Closed',reports?.totals.closed],['Ignored',reports?.totals.ignored]].map(([l,n],i)=>(
             <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div><div className="n">{n==null?'-':<CountUp value={n} />}</div><div className="l">{l}</div></div></div>))}
         </div>
         <div className="card"><h2>Evening admin summary email</h2>
@@ -595,9 +631,35 @@ export default function Page() {
           {summary?.report && <div className="summary">
             <b>{summary.subject}</b><br/>
             <span className="small">Pickups: requested {summary.report.pickupsRequested} · arranged {summary.report.pickupsArranged} · completed {summary.report.pickupsCompleted} · pending {summary.report.pickupsPending}<br/>
-            Complicated: {summary.report.complicatedCount} · Open: {summary.report.openTotal} · NDR: {summary.report.ndrOpen} · Delay: {summary.report.delayOpen}</span>
+            Complicated: {summary.report.complicatedCount} · Open: {summary.report.openTotal} · NDR: {summary.report.ndrOpen} · Delay: {summary.report.delayOpen} · Info mails filtered: {summary.report.skippedMailsToday ?? 0} · Ignored tickets: {summary.report.ignoredTickets ?? 0}</span>
             <pre className="summary-pre">{summary.text}</pre>
           </div>}
+        </div>
+        <div className="card"><h2>Skipped mails — info-mail filter</h2>
+          <p className="small">Only a mail with exactly one AWB starting 15 (Xpressbees) or 36 (Delhivery) becomes a ticket.
+          Mails with no such AWB, or many AWBs, are skipped and logged here so nothing is silently lost.
+          {skippedMails ? <> Today: <b>{skippedMails.countToday}</b> skipped (no AWB: {skippedMails.noAwbToday} · multiple AWBs: {skippedMails.multipleAwbsToday}){skippedMails.filterEnabled ? '' : ' · Filter is OFF (EMAIL_REQUIRE_SINGLE_AWB=false)'}</> : ' Loading...'}</p>
+          {skippedMails?.recent?.length ? skippedMails.recent.slice(0, 15).map(m=>(
+            <p className="small" key={m.id}>{new Date(m.at).toLocaleString()} · <b>{m.reason==='multiple_awbs' ? 'Multiple AWBs ('+m.awbCount+')' : 'No AWB'}</b> · {m.from || m.name || 'unknown sender'} · {m.subject || '(no subject)'}{m.awbs?.length ? ' · ' + m.awbs.join(', ') : ''}</p>))
+            : <p className="small">No skipped mails yet.</p>}
+        </div>
+        <div className="card"><h2>Ignored tickets ({ignoredTickets.length})</h2>
+          <p className="small">Tickets agents ignored. Hidden from every queue, KPI and report. Add back to queue with a note (required, saved to ticket history), or delete to Trash.</p>
+          {ignoredTickets.length===0 && <p className="small">No ignored tickets.</p>}
+          {ignoredTickets.map(t=>(
+            <div className="user-row" key={t.id}>
+              <span className="avatar">{initials(t.client)}</span>
+              <div style={{flex:1}}><b>{t.client}</b> · AWB {t.awb} <span className="small">{t.id} · {t.category} · {t.status} · Assignee: {userName(t.assigneeId)}</span><br/>
+              {cleanSubject(t.subject) && <span className="small">Subject: {cleanSubject(t.subject)}<br/></span>}
+              <span className="small">Ignored by <b>{t.ignoredByName || t.ignoredByEmail || userName(t.ignoredBy)}</b> · {t.ignoredAt ? new Date(t.ignoredAt).toLocaleString() : ''}{t.ignoreReason ? ' · Reason: ' + t.ignoreReason : ''}</span><br/>
+              <span className="small">{t.summary || t.message}</span></div>
+              <span className="delete-user">
+                <input placeholder="Restore note (required)" value={restoreNotes[t.id]||''}
+                  onChange={e=>setRestoreNotes(x=>({ ...x, [t.id]:e.target.value }))} />
+                <button className="btn primary" disabled={!(restoreNotes[t.id]||'').trim()} onClick={()=>restoreIgnored(t)}>Add back to queue</button>
+                <button className="btn danger" onClick={()=>deleteIgnored(t)}>Delete</button>
+              </span>
+            </div>))}
         </div>
         <div className="card"><h2>Bulk transfer — user on leave</h2>
           <p className="small">Transfer all open tasks from one user to another in one click.</p>

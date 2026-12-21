@@ -11,7 +11,7 @@ export async function POST(req) {
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
   const { id } = await req.json().catch(() => ({}));
   const ticket = await get('tickets', id);
-  if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
+  if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || ticket.ignoredAt) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   const shipment = await trackShipment(ticket.awb, ticket.partner || 'Delhivery', ticket.serviceType || 'C2C');
   if (shipment.error) return NextResponse.json({ ok: false, error: shipment.error }, { status: 422 });
   const updated = await update('tickets', id, { shipment,
