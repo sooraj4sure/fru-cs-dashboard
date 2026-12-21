@@ -133,7 +133,7 @@ export default function AwbMaster({ setNotice, onChanged }) {
       <h3>Test courier APIs</h3>
       <div className="chart-sub">Manager/Admin only. AWB starting 36 tries Delhivery accounts first, 15 tries Xpressbees
         accounts first; not found on one account automatically tries the next account/courier.
-        Xpressbees format is unverified until a token test + a real 15-prefix AWB succeed here. No secrets are shown.</div>
+        Xpressbees token generation + headers follow official docs; tracking body is unverified until a real 15-prefix AWB succeeds here. No secrets are shown.</div>
       <div className="row">
         <label>Test AWB (one 36... and one 15... recommended)
           <input placeholder="3617... or 15..." value={testAwb} onChange={e => setTestAwb(e.target.value)} /></label>
@@ -147,7 +147,7 @@ export default function AwbMaster({ setNotice, onChanged }) {
             {a.envName ? ' (' + a.envName + ')' : ''}</li>))}</ul>
         {diag.tokenTests.length > 0 && <><b>Xpressbees token tests:</b>
           <ul className="awb-errors">{diag.tokenTests.map((t, i) => (
-            <li key={i}>{t.accountLabel}: {t.ok ? '✓ token OK' : '✗ ' + t.message}{t.httpStatus ? ' (HTTP ' + t.httpStatus + ')' : ''}</li>))}</ul></>}
+            <li key={i}>{t.accountLabel}: {t.ok ? '✓ token OK (code 200)' : '✗ ' + t.message}{t.httpStatus ? ' (HTTP ' + t.httpStatus + ')' : ''}</li>))}</ul></>}
         {diag.tracking && <p className="small"><b>{diag.tracking.awb}</b> → {diag.tracking.outcome}
           {diag.tracking.accountLabel ? ' via ' + diag.tracking.accountLabel : ''}
           {diag.tracking.status ? ' · ' + diag.tracking.status : ''}

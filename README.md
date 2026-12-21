@@ -294,17 +294,25 @@ Env vars (Vercel, then redeploy; never share values in chat/screenshots):
   `XPRESSBEES_2_SECRET_KEY`, `XPRESSBEES_2_XB_KEY`
 - Optional endpoint overrides: `XPRESSBEES_TOKEN_URL`,
   `XPRESSBEES_TRACKING_URL`, `XPRESSBEES_BULK_TRACKING_URL`
-  (defaults are the URLs Xpressbees shared; token generation is
-  `https://userauthapis.xbees.in/api/auth/generateToken`, Auth Type New,
-  token cached and refreshed on 401).
+  (defaults are the production URLs Xpressbees shared; token generation is
+  `https://userauthapis.xbees.in/api/auth/generateToken`, Auth Type New).
 
-**Xpressbees format is UNVERIFIED.** Xpressbees shared endpoints and
-credentials but no sample request/response, so the adapter tries standard
-payload variants and parses responses flexibly. Verify before relying on it:
-login as Manager/Admin → AWB Master → **Test courier APIs** → enter one real
-36-prefix AWB, run; then one real 15-prefix AWB, run. Check per-account
-configured state, Xpressbees token success, and which account answered. If
-the diagnostic fails, screenshot the diagnostic result (it contains no
-secrets) and ask the Xpressbees RM for one sample token request/response and
-one sample `GetShipmentAuditLog` request/response with header names.
+**Xpressbees token format is now documented; tracking body is not.**
+The official Xpressbees order-creation docs supplied by Millie document token
+generation exactly: `POST {"username":"...","password":"...","secretkey":"..."}`
+to the token URL, success `{"token":"...","code":200}`, code `103` for invalid
+credentials and `104` for operation failed. Subsequent API calls use headers
+`Content-Type: application/json`, `token: <generated token>` and
+`versionnumber: v1`. The adapter follows that exactly, caches the token, and
+refreshes it on 401/403 or `ReturnCode` 101. The supplied PDF is manifest/order
+creation documentation and does **not** contain a tracking request-body sample,
+so `GetShipmentAuditLog` / `GetCurrentShipmentStatus` body field variants and
+flexible response parsing remain in place, with XB-key headers only as a
+secondary fallback attempt after an auth-style rejection. Verify live tracking
+before relying on it: login as Manager/Admin → AWB Master → **Test courier
+APIs** → enter one real 36-prefix AWB, run; then one real 15-prefix AWB, run.
+The diagnostic distinguishes token success (code 200) from invalid credentials
+(code 103). If token generation succeeds but tracking fails, screenshot the
+diagnostic result (it contains no secrets) and ask the Xpressbees RM for one
+sample `GetShipmentAuditLog` request/response.
 
