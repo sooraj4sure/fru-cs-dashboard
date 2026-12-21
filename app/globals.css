@@ -295,3 +295,34 @@ tbody tr:hover{background:#f2f6fa}
   .notice{right:13px;bottom:13px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* AWB Master + proactive tickets (muted amber/slate distinction) */
+.ticket.proactive{background:linear-gradient(90deg,#f3ead2,#faf6ea);border-left:5px solid #a3823d}
+.ticket.proactive.sel{outline:2px solid #a3823d}
+.proactive-detail{border-top:5px solid #a3823d;background:linear-gradient(180deg,#fbf7ec,#fff 180px)}
+.badge.proactive-badge{background:#a3823d;color:#fff;font-weight:700;letter-spacing:.02em}
+.awb-alert{border-radius:14px;padding:14px 16px;margin:0 0 16px;font-size:14px;line-height:1.5;
+  border:1px solid #d8c690;background:#faf3dc;color:#5c4a17;animation:fadeUp .45s var(--ease) both}
+.awb-alert.alert{border-color:#c99a8a;background:#f8e9e2;color:#6e3524}
+.awb-alert.received{border-color:#b7c8ae;background:#eef4ea;color:#3f5a34}
+.awb-errors{margin:8px 0 0;padding-left:18px;color:#8a4a38;font-size:13px}
+.stage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin-top:10px}
+.stage-card{display:flex;flex-direction:column;gap:7px;align-items:flex-start;text-align:left;cursor:pointer;
+  background:#f7f9fb;border:1px solid #e1e8ef;border-radius:14px;padding:12px;font:inherit;
+  transition:transform .2s var(--ease),box-shadow .2s var(--ease),border-color .2s}
+.stage-card:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+.stage-card.active{border-color:#4a6b8a;box-shadow:0 0 0 2px rgba(74,107,138,.25)}
+.stage-card .bar-track{width:100%}
+.stage-n{font-size:24px;font-weight:800;color:#2c4356}
+.badge.stage-delivered{background:#dcead4;color:#3f5a34}
+.badge.stage-out-for-delivery{background:#d7e5f2;color:#2f4d6b}
+.badge.stage-in-transit{background:#e2e9f0;color:#3a5874}
+.badge.stage-booked{background:#e8e4da;color:#5c5546}
+.badge.stage-ndr,.badge.stage-delayed{background:#f3dfc8;color:#7a4d16}
+.badge.stage-rto,.badge.stage-exception{background:#f0d9d2;color:#7c3a2a}
+.badge.stage-unknown{background:#e5e7ea;color:#5b6470}
+.awb-filters{grid-template-columns:2fr 1fr 1fr .7fr 1fr 1fr}
+.awb-table{max-height:560px;overflow:auto}
+.awb-row{cursor:pointer}
+.awb-row:hover{background:#f4f7fa}
+@media(max-width:900px){.awb-filters{grid-template-columns:1fr 1fr}}

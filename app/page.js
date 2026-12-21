@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import BookingForm from './booking-form';
+import AwbMaster from './awb-master';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -147,6 +148,7 @@ export default function Page() {
   const [sideOpen, setSideOpen] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [awbInfo, setAwbInfo] = useState(null);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
@@ -160,10 +162,11 @@ export default function Page() {
       if (u.users) setUsers(u.users);
       if (s.categoryOwners) setOwners(s.categoryOwners);
       if (isAdminMgr) {
-        const [rRes, aRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit')]);
-        const r = await rRes.json(), a = await aRes.json();
+        const [rRes, aRes, wRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit'), fetch('/api/awb-master')]);
+        const r = await rRes.json(), a = await aRes.json(), w = await wRes.json().catch(()=>({}));
         if (r.ok) setReports(r);
         if (a.audit) setAudit(a.audit);
+        if (w.ok) setAwbInfo({ alert: w.alert, unsolved: w.proactive?.unsolvedCount || 0, total: w.rows?.length || 0 });
       }
     } catch {}
     setLoaded(true);
@@ -306,7 +309,7 @@ export default function Page() {
     const d = await r.json(); setBusy(false);
     if (!d.ok) { setNotice(d.error); return; }
     setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-    setNotice('Shipment status: ' + d.shipment.status + (d.shipment.demo ? ' (demo - connect Delhivery token for live)' : ' (live)'));
+    setNotice('Shipment status: ' + d.shipment.status + (d.shipment.demo ? ' (demo - no courier API configured)' : d.shipment.accountLabel ? ' (live via ' + d.shipment.accountLabel + ')' : ''));
   }
   async function bulkTransfer() {
     const r = await fetch('/api/tickets/transfer', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(transfer) });
@@ -367,8 +370,8 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
-  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', awb:'AWB Master', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
   const goTab = (k) => { setTab(k); setSideOpen(false); };
 
   return (
@@ -453,9 +456,10 @@ export default function Page() {
             <div className="queue-list">
             {visible.length===0 && <p className="small">No tickets in this filter.</p>}
             {visible.map(t=>(
-              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')} onClick={()=>setSelectedId(t.id)}>
+              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')+((t.proactive||t.source==='AWB Watch')?' proactive':'')} onClick={()=>setSelectedId(t.id)}>
                 <span className="avatar">{initials(t.client)}</span>
                 <span className="ticket-main"><b>{t.client}</b> · {t.awb} <span className="small">{timeAgo(t.createdAt)}</span><br/>
+                {(t.proactive||t.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH</span>}
                 <span className={badgeClass(t)}>{t.deletedAt?'Deleted':t.status}</span>
                 <span className="badge">{t.category}{t.confidence!=null?' '+t.confidence+'%':''}</span>
                 {t.priority==='High' && <span className="badge high">High</span>}
@@ -470,13 +474,14 @@ export default function Page() {
           </div>
 
           {selected && (
-            <div className="card detail" key={selected.id}>
+            <div className={'card detail'+((selected.proactive||selected.source==='AWB Watch')?' proactive-detail':'')} key={selected.id}>
               <div className="detail-head"><span className="avatar big">{initials(selected.client)}</span>
                 <div><h2>{selected.client} — {selected.awb}</h2><div className="small">{windowLeft(selected.replyWindowExpiresAt)} · Open {ageHours(selected.createdAt)}h</div></div></div>
               <div className="steps">{['Received','AI summary','Support reply','Sent'].map((label,i)=>(
                 <div key={label} className={'step'+(stageOf(selected)>i?' done':'')+(stageOf(selected)===i+1?' current':'')}>
                   <span className="step-dot">{stageOf(selected)>i+1||(selected.status==='Sent'&&i===3)?'✓':i+1}</span>{label}</div>))}</div>
               <div className="progress"><div className="progress-bar" style={{width:(stageOf(selected)/4*100)+'%'}}></div></div>
+              {(selected.proactive||selected.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH{selected.anomalyType?' · '+selected.anomalyType.toUpperCase():''}</span>}
               <span className={badgeClass(selected)}>{selected.deletedAt?'Deleted':selected.status}</span>
               <span className="badge">{selected.category} {selected.confidence!=null?selected.confidence+'%':''}</span>
               {(selected.tags||[]).map(tag=><span key={tag} className="badge">{tag}</span>)}
@@ -504,7 +509,8 @@ export default function Page() {
               </div>
 
               <b>Customer real message</b><div className="msg">{selected.message}</div>
-              <b>AI summary — what support customer wants</b><div className="summary">{selected.summary||'Summary pending'}</div>
+              <b>{(selected.proactive||selected.source==='AWB Watch') ? 'Proactive alert summary' : 'AI summary — what support customer wants'}</b><div className="summary">{selected.summary||'Summary pending'}</div>
+              {selected.suggestedAction && <div className="summary"><b>Suggested action:</b> {selected.suggestedAction}</div>}
               {selected.pickup && <><hr/><b>Pickup booking details</b>
                 <span className="badge" style={{marginLeft:8}}>{selected.pickupStatus || 'Requested'}</span>
                 <div className="pickup-grid">
@@ -527,9 +533,9 @@ export default function Page() {
               {selected.shipment ? <div className="summary">
                 <b>{selected.shipment.status}</b>{selected.shipment.location?' · '+selected.shipment.location:''}
                 <ShipmentTimeline shipment={selected.shipment} />
-                <span className="small">{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+fmtDateTime(selected.shipment.scanTime):''}
+                <span className="small">{selected.shipment.accountLabel ? 'Via ' + selected.shipment.accountLabel + ' · ' : ''}{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+fmtDateTime(selected.shipment.scanTime):''}
                 {selected.shipment.expectedDate?' · Expected delivery: '+fmtDate(selected.shipment.expectedDate):''}<br/>{selected.shipment.note}</span></div>
-              : <p className="small">Not fetched yet. Refresh to get {selected.partner||'Delhivery'} {selected.serviceType||'C2C'} status for this AWB.</p>}
+              : <p className="small">Not fetched yet. Refresh tries courier accounts by AWB prefix (36 Delhivery first, 15 Xpressbees first) with automatic fallback.</p>}
               <button className="btn" disabled={busy} onClick={()=>refreshTracking(selected)}>Refresh shipment status</button>
 
               {selected.status==='Waiting for AWB' && <><hr/>
@@ -562,6 +568,8 @@ export default function Page() {
         </div>
       </>}
 
+      {tab==='awb' && isAdminMgr && <AwbMaster setNotice={setNotice} onChanged={loadAll} />}
+
       {tab==='booking' && <>
         <div className="card"><h2>Book Pickup / Shipment</h2>
           <p className="small">Submitting creates a Pickup category ticket and auto-assigns it to the pickup owner. Public form link: <b>/book-pickup</b></p>
@@ -570,6 +578,12 @@ export default function Page() {
       </>}
 
       {tab==='admin' && isAdminMgr && <>
+        {awbInfo?.alert && awbInfo.alert.state!=='received' && (
+          <div className={'awb-alert '+awbInfo.alert.state} role="alert">
+            <b>{awbInfo.alert.state==='alert' ? "⚠ Today's AWB Master file has not come" : "Today's AWB Master file is pending"}</b>
+            <span> Cutoff {awbInfo.alert.cutoffHour}:00 IST. Open AWB Master tab and upload today's file.</span>
+            <button className="btn" style={{marginLeft:10}} onClick={()=>goTab('awb')}>Open AWB Master</button>
+          </div>)}
         <div className="kpis">
           {[['Total tickets',reports?.totals.tickets],['Open',reports?.totals.open],['Unassigned',reports?.totals.unassigned],['Waiting AWB',reports?.totals.waitingAwb],['High priority',reports?.totals.high],['Closed',reports?.totals.closed]].map(([l,n],i)=>(
             <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div><div className="n">{n==null?'-':<CountUp value={n} />}</div><div className="l">{l}</div></div></div>))}

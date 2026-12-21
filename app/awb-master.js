@@ -1,0 +1,248 @@
+'use client';
+import { useEffect, useMemo, useState } from 'react';
+
+const STAGES = ['Booked','In Transit','Out for Delivery','Delivered','NDR','RTO','Delayed','Exception','Unknown'];
+const fmtDate = (v) => { if (!v) return '-'; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const fmtDT = (v) => { if (!v) return '-'; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+const money = (v) => v == null || v === '' ? '-' : '₹' + Number(v).toLocaleString('en-IN');
+const stageClass = (s) => 'badge stage-' + String(s || 'Unknown').toLowerCase().replace(/[^a-z]+/g, '-');
+
+export default function AwbMaster({ setNotice, onChanged }) {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [paste, setPaste] = useState('');
+  const [result, setResult] = useState(null);
+  const [q, setQ] = useState('');
+  const [fStage, setFStage] = useState('All');
+  const [fVendor, setFVendor] = useState('All');
+  const [fType, setFType] = useState('All');
+  const [fClient, setFClient] = useState('All');
+  const [fDate, setFDate] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [testAwb, setTestAwb] = useState('');
+  const [diag, setDiag] = useState(null);
+
+  async function load() {
+    const r = await fetch('/api/awb-master');
+    const d = await r.json();
+    if (d.ok) setData(d); else setNotice(d.error || 'AWB Master load failed');
+  }
+  useEffect(() => { load(); }, []);
+
+  async function importPayload(payload, label) {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/awb-master/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Import failed'); return; }
+      setResult(d);
+      setNotice(`${label}: ${d.inserted} inserted, ${d.duplicates} duplicates skipped, ${d.errors.length} error rows` +
+        (d.ticketsCreated ? `, ${d.ticketsCreated} proactive tickets raised` : ''));
+      await load(); onChanged?.();
+    } catch (e) { setNotice('Import failed: ' + e.message); }
+    setBusy(false);
+  }
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    let binary = ''; const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    await importPayload({ fileName: file.name, xlsxBase64: btoa(binary) }, file.name);
+    e.target.value = '';
+  }
+  async function refresh(awb = '') {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/awb-master/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ awb }) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Refresh failed'); return; }
+      setNotice(`Tracking refresh: ${d.checked} checked, ${d.updated} status changes, ${d.ticketsCreated} proactive tickets raised` +
+        (d.demo ? `, ${d.demo} demo (no courier API configured)` : '') + (d.notFound ? `, ${d.notFound} not found on any account` : '') + (d.note ? '. ' + d.note : ''));
+      await load(); onChanged?.();
+      if (awb) setDetail(cur => cur && cur.awb === awb ? null : cur);
+    } catch (e) { setNotice('Refresh failed: ' + e.message); }
+    setBusy(false);
+  }
+
+  async function runDiagnostic() {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/awb-master/courier-test', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ awb: testAwb.trim() }) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Diagnostic failed'); return; }
+      setDiag(d);
+      setNotice(d.tracking ? `Diagnostic: ${d.tracking.awb} -> ${d.tracking.outcome}${d.tracking.accountLabel ? ' via ' + d.tracking.accountLabel : ''}`
+        : 'Diagnostic done - see courier API card');
+    } catch (e) { setNotice('Diagnostic failed: ' + e.message); }
+    setBusy(false);
+  }
+
+  const rows = data?.rows || [];
+  const vendors = useMemo(() => [...new Set(rows.map(r => r.vendor).filter(Boolean))], [rows]);
+  const clients = useMemo(() => [...new Set(rows.map(r => r.client).filter(Boolean))].sort(), [rows]);
+  const visible = rows.filter(r =>
+    (fStage === 'All' || r.stage === fStage) &&
+    (fVendor === 'All' || r.vendor === fVendor) &&
+    (fType === 'All' || r.serviceType === fType) &&
+    (fClient === 'All' || r.client === fClient) &&
+    (!fDate || r.bookingDate === fDate) &&
+    JSON.stringify([r.awb, r.client, r.orderNo, r.phone, r.consignee, r.destination]).toLowerCase().includes(q.toLowerCase()));
+  const maxStage = Math.max(1, ...STAGES.map(s => data?.stageCounts?.[s] || 0));
+  const alert = data?.alert;
+
+  if (!data) return <div className="skeleton skel-card"></div>;
+  return (<>
+    {alert && alert.state !== 'received' && (
+      <div className={'awb-alert ' + alert.state} role="alert">
+        <b>{alert.state === 'alert' ? '⚠ Today\'s AWB file has not come' : 'Today\'s AWB file is pending'}</b>
+        <span> Cutoff {alert.cutoffHour}:00 IST · Last upload: {alert.lastUploadAt ? fmtDT(alert.lastUploadAt) : 'never'}.
+        Upload today's Excel below so every order stays under watch.</span>
+      </div>)}
+    {alert?.state === 'received' && (
+      <div className="awb-alert received"><b>✓ Today's AWB file received</b>
+        <span> Last upload {fmtDT(alert.lastUploadAt)} · {rows.length} AWBs under watch.</span></div>)}
+
+    <div className="card">
+      <div className="card-head"><h2>AWB Master — upload today's file</h2>
+        <button className="btn primary" disabled={busy} onClick={() => refresh('')}>{busy ? 'Working...' : '↻ Refresh all tracking'}</button></div>
+      <p className="small">Manager/Admin only. Excel (.xlsx) or paste rows. Only AWB is required — order no, client, vendor,
+        B2B/B2C/C2C, booking date, destination, consignee phone, COD and value are saved when present.
+        Duplicates are skipped, error rows are listed. Tracking auto-refreshes 7/10/13/16 IST; anomalies raise
+        distinct PROACTIVE tickets to agents automatically. Nothing is ever auto-sent to customers.</p>
+      <div className="row">
+        <label>Excel file<input type="file" accept=".xlsx" onChange={onFile} disabled={busy} /></label>
+      </div>
+      <label>Or paste rows (with header row, from Excel/Sheets)
+        <textarea placeholder={'AWB_NO\tOrder_No\tMerchant_Name\tVendor_Name\n3617...\tORD1\tClient Name\tDelhivery Ltd'}
+          value={paste} onChange={e => setPaste(e.target.value)} /></label>
+      <button className="btn" disabled={busy || !paste.trim()}
+        onClick={() => importPayload({ fileName: 'paste', text: paste }, 'Paste import')}>Import pasted rows</button>
+      {result && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Last import:</b> {result.inserted} inserted · {result.duplicates} duplicates skipped · {result.errors.length} errors
+        {result.errors.length > 0 && <ul className="awb-errors">{result.errors.slice(0, 30).map((e, i) =>
+          <li key={i}>Row {e.row}{e.awb ? ' (' + e.awb + ')' : ''}: {e.reason}</li>)}</ul>}
+      </div>}
+      {data.batches.length > 0 && <p className="small">Recent uploads: {data.batches.slice(0, 5).map(b =>
+        `${b.fileName} · ${fmtDT(b.at)} · +${b.inserted} new, ${b.duplicates} dup, ${b.errorCount} err`).join('  |  ')}</p>}
+    </div>
+
+
+    <div className="card">
+      <h3>Test courier APIs</h3>
+      <div className="chart-sub">Manager/Admin only. AWB starting 36 tries Delhivery accounts first, 15 tries Xpressbees
+        accounts first; not found on one account automatically tries the next account/courier.
+        Xpressbees format is unverified until a token test + a real 15-prefix AWB succeed here. No secrets are shown.</div>
+      <div className="row">
+        <label>Test AWB (one 36... and one 15... recommended)
+          <input placeholder="3617... or 15..." value={testAwb} onChange={e => setTestAwb(e.target.value)} /></label>
+      </div>
+      <button className="btn" disabled={busy} onClick={runDiagnostic}>{busy ? 'Testing...' : 'Run courier diagnostic'}</button>
+      {diag && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Accounts:</b>
+        <ul className="awb-errors">{diag.accounts.map(a => (
+          <li key={a.id}>{a.label}: {a.configured ? 'configured' : a.partiallyConfigured ? 'partially configured' : 'not configured'}
+            {!a.configured && a.missingEnv?.length ? ' - missing ' + a.missingEnv.join(', ') : ''}
+            {a.envName ? ' (' + a.envName + ')' : ''}</li>))}</ul>
+        {diag.tokenTests.length > 0 && <><b>Xpressbees token tests:</b>
+          <ul className="awb-errors">{diag.tokenTests.map((t, i) => (
+            <li key={i}>{t.accountLabel}: {t.ok ? '✓ token OK' : '✗ ' + t.message}{t.httpStatus ? ' (HTTP ' + t.httpStatus + ')' : ''}</li>))}</ul></>}
+        {diag.tracking && <p className="small"><b>{diag.tracking.awb}</b> → {diag.tracking.outcome}
+          {diag.tracking.accountLabel ? ' via ' + diag.tracking.accountLabel : ''}
+          {diag.tracking.status ? ' · ' + diag.tracking.status : ''}
+          {diag.tracking.location ? ' · ' + diag.tracking.location : ''}<br />{diag.tracking.note}
+          {diag.tracking.attempts?.length > 0 && <><br />Tried: {diag.tracking.attempts.map(a =>
+            a.accountLabel + ' (' + a.outcome + (a.error ? ': ' + a.error : '') + ')').join(' → ')}</>}</p>}
+        <p className="small">{diag.note}</p>
+      </div>}
+    </div>
+
+    <div className="card chart-card">
+      <h3>Shipment stages</h3><div className="chart-sub">Every uploaded order, divided by live tracking stage. Click a stage to filter.</div>
+      <div className="stage-grid">{STAGES.map((s, i) => (
+        <button key={s} className={'stage-card' + (fStage === s ? ' active' : '')} onClick={() => setFStage(fStage === s ? 'All' : s)}>
+          <span className="stage-n">{data.stageCounts[s] || 0}</span>
+          <span className={stageClass(s)}>{s}</span>
+          <span className="bar-track"><span className="bar-fill" style={{ width: ((data.stageCounts[s] || 0) / maxStage * 100) + '%', transitionDelay: (i * 50) + 'ms' }} /></span>
+        </button>))}</div>
+    </div>
+
+    <div className="analytics two">
+      <div className="card">
+        <h3>Proactive tickets — Unsolved ({data.proactive.unsolvedCount})</h3>
+        <div className="chart-sub">Auto-raised by AWB Watch, agents are working these</div>
+        {data.proactive.unsolved.length === 0 && <p className="small">None. No anomalies open.</p>}
+        {data.proactive.unsolved.map(t => (
+          <p className="small" key={t.id}><span className="badge proactive-badge">PROACTIVE</span> <b>{t.awb}</b> · {t.anomalyType} ·
+            {t.category} · {t.assignee} · {t.status} · since {fmtDT(t.createdAt)}</p>))}
+      </div>
+      <div className="card">
+        <h3>Proactive tickets — Resolved ({data.proactive.resolvedCount})</h3>
+        <div className="chart-sub">Closed/sent by agents, outcome visible to manager</div>
+        {data.proactive.resolved.length === 0 && <p className="small">None resolved yet.</p>}
+        {data.proactive.resolved.slice(0, 20).map(t => (
+          <p className="small" key={t.id}><span className="badge done">Resolved</span> <b>{t.awb}</b> · {t.anomalyType} ·
+            {t.category} · by {t.completedBy || t.assignee} · {fmtDT(t.closedAt)}</p>))}
+      </div>
+    </div>
+
+    <div className="card">
+      <h2>All AWBs <span className="small">({visible.length} of {rows.length})</span></h2>
+      <div className="row awb-filters">
+        <label>Search<input placeholder="AWB / client / order / phone" value={q} onChange={e => setQ(e.target.value)} /></label>
+        <label>Stage<select value={fStage} onChange={e => setFStage(e.target.value)}><option>All</option>{STAGES.map(s => <option key={s}>{s}</option>)}</select></label>
+        <label>Vendor<select value={fVendor} onChange={e => setFVendor(e.target.value)}><option>All</option>{vendors.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label>Type<select value={fType} onChange={e => setFType(e.target.value)}><option>All</option>{['C2C','B2B','B2C'].map(v => <option key={v}>{v}</option>)}</select></label>
+        <label>Client<select value={fClient} onChange={e => setFClient(e.target.value)}><option>All</option>{clients.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label>Booking date<input type="date" value={fDate} onChange={e => setFDate(e.target.value)} /></label>
+      </div>
+      <div className="table-wrap awb-table"><table>
+        <thead><tr><th>AWB</th><th>Client / Order</th><th>Vendor · Type</th><th>Booked</th><th>Destination</th>
+          <th>COD / Value</th><th>Stage</th><th>Last scan</th><th>Expected</th><th>Ticket</th><th></th></tr></thead>
+        <tbody>{visible.slice(0, 300).map(r => (
+          <tr key={r.id} className="awb-row" onClick={() => setDetail(detail?.id === r.id ? null : r)}>
+            <td><b>{r.awb}</b>{r.trackingDemo && <><br /><span className="small">demo tracking</span></>}</td>
+            <td>{r.client || '-'}<br /><span className="small">{r.orderNo || ''}</span></td>
+            <td>{r.trackingCourier || r.vendor || '-'}<br /><span className="small">{r.trackingAccount || r.serviceType}</span></td>
+            <td>{fmtDate(r.bookingDate)}</td>
+            <td>{r.destination || '-'}{r.destinationPincode ? ' ' + r.destinationPincode : ''}</td>
+            <td>{money(r.codAmount)} / {money(r.value)}</td>
+            <td><span className={stageClass(r.stage)}>{r.stage}</span><br /><span className="small">{r.status || 'not tracked yet'}</span></td>
+            <td>{fmtDT(r.lastScanAt)}<br /><span className="small">{r.location || ''}</span></td>
+            <td>{fmtDate(r.expectedDate)}</td>
+            <td>{r.ticketState === 'unsolved' ? <span className="badge proactive-badge">Unsolved · {r.ticketAnomaly}</span>
+              : r.ticketState === 'resolved' ? <span className="badge done">Resolved</span> : <span className="small">-</span>}</td>
+            <td><button className="btn ghost" disabled={busy} onClick={(e) => { e.stopPropagation(); refresh(r.awb); }}>↻</button></td>
+          </tr>))}</tbody></table></div>
+      {visible.length > 300 && <p className="small">Showing first 300 — use search/filters to narrow.</p>}
+      {visible.length === 0 && <p className="small">No AWBs match. Upload today's file above.</p>}
+    </div>
+
+    {detail && <div className="card detail">
+      <div className="card-head"><h2>{detail.awb} — {detail.client || 'Client unknown'}</h2>
+        <button className="chip" onClick={() => setDetail(null)}>Close</button></div>
+      <span className={stageClass(detail.stage)}>{detail.stage}</span>
+      <span className="badge">{detail.trackingCourier || detail.vendor} · {detail.trackingAccount || detail.serviceType}</span>
+      {detail.ticketState !== 'none' && <span className="badge proactive-badge">PROACTIVE ticket {detail.ticketId} · {detail.ticketAnomaly} · {detail.ticketState} · {detail.ticketAssignee}</span>}
+      <div className="pickup-grid">
+        {[['Order no', detail.orderNo], ['Consignee', detail.consignee], ['Phone', detail.phone], ['Email', detail.email],
+          ['Destination', (detail.destination || '') + ' ' + (detail.destinationPincode || '')],
+          ['Booking date', fmtDate(detail.bookingDate)], ['COD', money(detail.codAmount)], ['Value', money(detail.value)],
+          ['Status', detail.status || 'not tracked yet'], ['Location', detail.location],
+          ['Last scan', fmtDT(detail.lastScanAt)], ['Expected delivery', fmtDate(detail.expectedDate)],
+          ['Last checked', fmtDT(detail.lastCheckedAt)], ['Uploaded by', detail.uploadedBy],
+          ['Answered by', detail.trackingAccount], ['Tracking source', detail.trackingSource],
+          ['Tracking outcome', detail.trackingOutcome],
+          ['Ticket resolved', detail.ticketResolvedAt ? fmtDT(detail.ticketResolvedAt) + ' by ' + detail.ticketResolvedBy : ''],
+        ].filter(([, v]) => v && v !== '-').map(([k, v]) => <div key={k}><span className="small">{k}</span><br /><b>{v}</b></div>)}
+      </div>
+      {detail.trackingNote && <p className="small">{detail.trackingNote}</p>}
+      <b>Tracking history</b>
+      {(detail.history || []).length === 0 && <p className="small">No status changes recorded yet. Press refresh.</p>}
+      {[...(detail.history || [])].reverse().map((h, i) => (
+        <p className="small" key={i}>{fmtDT(h.scanTime || h.at)} · <b>{h.status}</b>{h.location ? ' · ' + h.location : ''}</p>))}
+      <button className="btn" disabled={busy} onClick={() => refresh(detail.awb)}>↻ Refresh this AWB</button>
+    </div>}
+  </>);
+}

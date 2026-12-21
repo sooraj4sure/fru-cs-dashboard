@@ -221,3 +221,82 @@ skeleton loading, hover micro-interactions. Muted slate/blue-grey palette only.
 Fixes: email subject no longer shows doubled "Subject: Subject:"; Delhivery expected
 delivery date displays clean (e.g. 21 Dec 2026). UI-only change — no env vars,
 webhook routes, or data model changes. Redeploy: push to GitHub / redeploy on Vercel.
+
+## AWB Master (Manager/Admin only)
+
+Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
+**AWB Master** tab; agents/accounts cannot see it or call its APIs (403).
+
+1. Upload the day's Excel (.xlsx) or paste rows with a header row. Only AWB is
+   required; recognised columns include order no, client/merchant, vendor,
+   B2B/B2C/C2C, booking date, destination/pincode, consignee name/phone/email,
+   COD amount, value and expected delivery date. Duplicates are skipped and
+   error rows are listed with row number + reason. Re-uploading the same file
+   inserts 0 new rows.
+2. If no file is uploaded today (IST) by `AWB_UPLOAD_CUTOFF_HOUR` (default 12),
+   AWB Master + Admin show an alert banner and the evening summary email
+   carries an ALERT line.
+3. Tracking refresh: **Refresh all** button, per-row refresh, and Vercel Cron
+   `/api/cron/awb-refresh` at 7/10/13/16 IST (same `CRON_SECRET`). Rows are
+   divided into stages: Booked, In Transit, Out for Delivery, Delivered, NDR,
+   RTO, Delayed, Exception, Unknown. Search/filter by AWB, client, order,
+   phone, stage, vendor, type, client and booking date.
+4. Anomaly auto-tickets (defaults): expected date passed = Delayed; no scan
+   movement 48h = Stuck; NDR status = NDR/Address; RTO = RTO/Return;
+   lost/damaged/exception = Damage/Lost. One open proactive ticket per
+   AWB+anomaly, assigned by the category-owner mapping, with a distinct
+   PROACTIVE / AWB WATCH tag and amber background in the queue. Nothing is
+   auto-sent to customers. Manager sees Resolved vs Unsolved proactive lists
+   inside AWB Master; agents solve them in the normal queue.
+5. Rows without a service type default to C2C and use
+   `DELHIVERY_API_TOKEN_C2C` (B2B/B2C rows use their own client tokens).
+   Non-Delhivery vendors are stored but not auto-tracked until their API
+   adapter is connected. If a Delhivery token is missing, refresh returns
+   labelled demo status and raises no anomaly tickets from demo data.
+
+## Multi-courier tracking: 2 Delhivery + 2 Xpressbees accounts
+
+One shared tracking service (`lib/courier.js`) is used by AWB Master refresh,
+ticket tracking refresh and AI-draft shipment facts. Routing by AWB prefix:
+
+- AWB starts **36** → Delhivery accounts first (preferred service-type client
+  first), then Xpressbees Account 1, then Account 2.
+- AWB starts **15** → Xpressbees Account 1, Account 2, then Delhivery accounts.
+- Other prefix → vendor hint first, then every configured account.
+
+"Not found" on one account automatically tries the next account/courier.
+Auth/config errors are recorded and also move on, so one bad account never
+blocks the others. Final outcomes are distinct: **found** (courier + account
+that answered is shown on the AWB row and ticket), **not found** on any
+account, **all accounts errored**, or labelled **demo** only when no courier
+API is configured at all. Anomaly/proactive tickets are never raised from
+demo, not-found or error results. Xpressbees AWBs in a bulk refresh use the
+bulk endpoint (`GetCurrentShipmentStatus`) per account first, then fall back
+to per-AWB summary tracking (`GetShipmentAuditLog`) and full routing.
+
+Env vars (Vercel, then redeploy; never share values in chat/screenshots):
+
+- Delhivery account 1 (C2C, already live): `DELHIVERY_API_TOKEN_C2C`
+- Delhivery account 2: `DELHIVERY_API_TOKEN_2` (or `DELHIVERY_API_TOKEN_B2B`
+  / `DELHIVERY_API_TOKEN_B2C` if that is the second client's type;
+  `DELHIVERY_API_TOKEN` remains an optional extra/default)
+- Xpressbees account 1: `XPRESSBEES_1_USERNAME`, `XPRESSBEES_1_PASSWORD`,
+  `XPRESSBEES_1_SECRET_KEY`, `XPRESSBEES_1_XB_KEY`
+- Xpressbees account 2: `XPRESSBEES_2_USERNAME`, `XPRESSBEES_2_PASSWORD`,
+  `XPRESSBEES_2_SECRET_KEY`, `XPRESSBEES_2_XB_KEY`
+- Optional endpoint overrides: `XPRESSBEES_TOKEN_URL`,
+  `XPRESSBEES_TRACKING_URL`, `XPRESSBEES_BULK_TRACKING_URL`
+  (defaults are the URLs Xpressbees shared; token generation is
+  `https://userauthapis.xbees.in/api/auth/generateToken`, Auth Type New,
+  token cached and refreshed on 401).
+
+**Xpressbees format is UNVERIFIED.** Xpressbees shared endpoints and
+credentials but no sample request/response, so the adapter tries standard
+payload variants and parses responses flexibly. Verify before relying on it:
+login as Manager/Admin → AWB Master → **Test courier APIs** → enter one real
+36-prefix AWB, run; then one real 15-prefix AWB, run. Check per-account
+configured state, Xpressbees token success, and which account answered. If
+the diagnostic fails, screenshot the diagnostic result (it contains no
+secrets) and ask the Xpressbees RM for one sample token request/response and
+one sample `GetShipmentAuditLog` request/response with header names.
+
