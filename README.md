@@ -349,13 +349,21 @@ credentials and `104` for operation failed. Subsequent API calls use headers
 `versionnumber: v1`. The adapter follows that exactly, caches the token, and
 refreshes it on 401/403 or `ReturnCode` 101. The supplied PDF is manifest/order
 creation documentation and does **not** contain a tracking request-body sample,
-so `GetShipmentAuditLog` / `GetCurrentShipmentStatus` body field variants and
-flexible response parsing remain in place, with XB-key headers only as a
-secondary fallback attempt after an auth-style rejection. Verify live tracking
-before relying on it: login as Manager/Admin → AWB Master → **Test courier
-APIs** → enter one real 36-prefix AWB, run; then one real 15-prefix AWB, run.
-The diagnostic distinguishes token success (code 200) from invalid credentials
-(code 103). If token generation succeeds but tracking fails, screenshot the
-diagnostic result (it contains no secrets) and ask the Xpressbees RM for one
-sample `GetShipmentAuditLog` request/response.
+so tracking tries a bounded set of body shapes in order —
+`{AirWayBillNO}`, `{AWBNo}`, `{AWBNumber}`, `{awbNumber}`, `{awb}`, `{AWB}`,
+array forms — on `GetShipmentAuditLog`, stopping at the first real status,
+then falls back to `GetCurrentShipmentStatus` bulk shapes (`[AWB]`,
+`{AWBNumbers:[AWB]}`, ...) for the same AWB. Flexible response parsing and
+XB-key headers only as a secondary fallback after an auth-style rejection
+remain in place. Verify live tracking before relying on it: login as
+Manager/Admin → AWB Master → **Test courier APIs** → enter one real 36-prefix
+AWB, run; then one real 15-prefix AWB, run. The diagnostic distinguishes token
+success (code 200) from invalid credentials (code 103) and now shows every
+Xpressbees attempt: endpoint, body shape, HTTP status, response code/message
+and a sanitized ~300-char response snippet (secrets redacted). If one account's
+token is OK but tracking is empty while the other account's credentials are
+invalid (code 103), the AWB may belong to the invalid account — fix that
+account's `XPRESSBEES_<n>_*` env values in Vercel (exactly as Xpressbees gave,
+no spaces), redeploy and rerun the diagnostic with the same AWB before asking
+the Xpressbees RM for a `GetShipmentAuditLog` sample.
 
