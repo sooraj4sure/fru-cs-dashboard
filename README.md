@@ -407,21 +407,34 @@ code/message and a sanitized response snippet (secrets redacted).
 customer_code `SL3283`, service_type_id options PREMIUM/PRIORITY/GROUND
 EXPRESS; DTDC advised trying service type "B2C PRIORITY" or
 "B2C SMART EXPRESS" in the payload. No public exact request sample exists,
-so the adapter tries bounded body shapes in order — `{cnNo, customerCode,
-serviceType}`, `{cnNo}`, `{strCnno, customerCode}`, `{awbNo, customerCode,
-serviceType}`, `{awbNo}`, `{consignmentNo, customerCode}`,
-`{trackingNo, customerCode}`, `{cnno, customerCode}`,
-`{cnNo, customer_code, service_type_id}`, `{awb, customerCode}`, then the
-alternate B2C service type — with `api-key` + `x-access-token` headers
-first and basic-auth tracking credentials as a secondary attempt. It stops
-on the first real parsed status and caches that shape in-process.
+so the adapter first discovers the auth headers: bounded combinations
+(`api-key + x-access-token`, `X-Api-Key + x-access-token`,
+`apiKey + accessToken`, `Authorization Bearer accessToken + api-key`,
+`x-access-token` only, `api-key` only, `X-Access-Token + api-key`, basic
+auth, and basic auth + api-key/x-access-token headers) are tried with the
+first body shape until one is not auth-rejected (HTTP 401/403). This matters
+because the first live diagnostic (21 Dec 2026) returned HTTP 401 with an
+empty body for both original auth modes. Once a combination passes auth,
+bounded body shapes continue with that combination only — `{cnNo,
+customerCode, serviceType}`, `{cnNo}`, `{strCnno, customerCode}`, `{awbNo,
+customerCode, serviceType}`, `{awbNo}`, `{consignmentNo, customerCode}`,
+`{trackingNo, customerCode}`, `{cnno, customerCode}`, `{cnNo, customer_code,
+service_type_id}`, `{awb, customerCode}`, then the alternate B2C service
+type. It stops on the first real parsed status and caches the working
+combination + shape in-process. If every combination returns 401/403, first
+recheck that `DTDC_API_KEY` and `DTDC_ACCESS_TOKEN` are not swapped, have no
+spaces, and `DTDC_TRACKING_PASSWORD` is exact; redeploy and retest. If it is
+still all 401, ask DTDC whether the API key needs activation / IP whitelist
+and for one sample request including the exact auth header names.
 Responses are parsed flexibly (nested status/location/date fields;
 Delivered/Out for Delivery/In Transit/NDR/RTO wording maps to stages).
 Verify after env changes: AWB Master → **Test courier APIs** with
 `D1023659017` (public DTDC page: Delivered 9 Nov 2026, Delhi→Tirupati) and
-`X1005391104`. If it fails, screenshot the per-attempt DTDC responses
-(sanitized, secrets redacted) and ask DTDC for one sample
-getTrackDetails request/response to pin the exact field names.
+`X1005391104`. The per-attempt list shows each header-combination name
+(never values), body shape, HTTP status and sanitized response. If it
+fails, screenshot that section and ask DTDC for one sample
+getTrackDetails request/response, including auth header names, to pin the
+exact format.
 
 **Xpressbees B2B Global Tracking auth UNVERIFIED — diagnostic first.**
 Account 3 tracks via `GET https://global-api.xbees.in/global/v1/tracking/{AWB}`.

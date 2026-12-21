@@ -135,8 +135,8 @@ export default function AwbMaster({ setNotice, onChanged }) {
         Account 1/2 first, D1/X1 AWB tries DTDC first, 9-digit LR tries Delhivery B2B LR public API first (no credential). Xpressbees B2B (Account 3, Global Tracking) is never identified
         by 91/95 prefix (phone numbers) — only by vendor/type hint, 11/15-digit length, or last-resort fallback.
         Not found on one account automatically tries the next account/courier.
-        Xpressbees tracking body {"AWBNumber"} was verified live on 21 Dec 2026. DTDC getTrackDetails payload and
-        B2B Global Tracking auth headers are not public, so bounded variants are tried and each response is shown (sanitized).
+        Xpressbees tracking body {"AWBNumber"} was verified live on 21 Dec 2026. DTDC getTrackDetails payload/auth headers and
+        B2B Global Tracking auth headers are not public, so bounded header/body variants are tried and each response is shown (sanitized).
         No secrets are shown.</div>
       <div className="row">
         <label>Test AWB (36... Delhivery, 15... Xpressbees, D1/X1... DTDC, 9-digit LR, 11/15-digit Xpressbees B2B)
@@ -146,7 +146,7 @@ export default function AwbMaster({ setNotice, onChanged }) {
       {diag && <div className="summary" style={{ marginTop: 10 }}>
         <b>Accounts:</b>
         <ul className="awb-errors">{diag.accounts.map(a => (
-          <li key={a.id}>{a.label}: {a.configured ? 'configured' : a.duplicate ? 'same token as another Delhivery env (tried once)' : a.partiallyConfigured ? 'partially configured' : 'not configured'}
+          <li key={a.id}>{a.label}: {a.partiallyConfigured ? 'partially configured' : a.configured ? 'configured' : a.duplicate ? 'same token as another Delhivery env (tried once)' : 'not configured'}
             {!a.configured && a.missingEnv?.length ? ' - missing ' + a.missingEnv.join(', ') : ''}
             {a.envName ? ' (' + a.envName + ')' : ''}</li>))}</ul>
         {diag.tokenTests.length > 0 && <><b>Xpressbees token tests:</b>
