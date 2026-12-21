@@ -132,12 +132,15 @@ export default function AwbMaster({ setNotice, onChanged }) {
     <div className="card">
       <h3>Test courier APIs</h3>
       <div className="chart-sub">Manager/Admin only. AWB starting 36 tries all 3 Delhivery accounts first, 15 tries Xpressbees
-        accounts first; not found on one account automatically tries the next account/courier.
-        Xpressbees token generation + headers follow official docs; tracking body {"AWBNumber"} was verified live
-        on 21 Dec 2026. Each Xpressbees response is shown (sanitized) so not-found vs wrong-account is visible. No secrets are shown.</div>
+        Account 1/2 first, D1/X1 AWB tries DTDC first, 9-digit LR tries Delhivery B2B LR public API first (no credential). Xpressbees B2B (Account 3, Global Tracking) is never identified
+        by 91/95 prefix (phone numbers) — only by vendor/type hint, 11/15-digit length, or last-resort fallback.
+        Not found on one account automatically tries the next account/courier.
+        Xpressbees tracking body {"AWBNumber"} was verified live on 21 Dec 2026. DTDC getTrackDetails payload and
+        B2B Global Tracking auth headers are not public, so bounded variants are tried and each response is shown (sanitized).
+        No secrets are shown.</div>
       <div className="row">
-        <label>Test AWB (one 36... and one 15... recommended)
-          <input placeholder="3617... or 15..." value={testAwb} onChange={e => setTestAwb(e.target.value)} /></label>
+        <label>Test AWB (36... Delhivery, 15... Xpressbees, D1/X1... DTDC, 9-digit LR, 11/15-digit Xpressbees B2B)
+          <input placeholder="3617... or 15... or D1023659017 or 323444260 or 91697698278" value={testAwb} onChange={e => setTestAwb(e.target.value)} /></label>
       </div>
       <button className="btn" disabled={busy} onClick={runDiagnostic}>{busy ? 'Testing...' : 'Run courier diagnostic'}</button>
       {diag && <div className="summary" style={{ marginTop: 10 }}>
@@ -157,10 +160,10 @@ export default function AwbMaster({ setNotice, onChanged }) {
             a.accountLabel + ' (' + a.outcome + (a.error ? ': ' + a.error : '') + ')').join(' → ')}</>}</p>
           {diag.tracking.hint && <p><b>What this means:</b> {diag.tracking.hint}</p>}
           {diag.tracking.attempts?.some(a => a.details?.length) && <>
-            <b>Xpressbees responses per attempt</b> (sanitized, secrets redacted):
+            <b>Courier responses per attempt</b> (sanitized, secrets redacted):
             <ul className="awb-errors">{diag.tracking.attempts.flatMap(a =>
               (a.details || []).map((d, i) => (
-                <li key={a.accountLabel + i}>{a.accountLabel} · {d.endpoint} {d.body} → {d.outcome}
+                <li key={a.accountLabel + i}>{a.accountLabel} · {d.endpoint} {d.body}{d.auth ? ' · ' + d.auth : ''} → {d.outcome}
                   {d.httpStatus ? ' · HTTP ' + d.httpStatus : ''}
                   {d.code != null ? ' · code ' + d.code : ''}
                   {d.message ? ' · ' + d.message : ''}

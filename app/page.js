@@ -568,7 +568,7 @@ export default function Page() {
                 <ShipmentTimeline shipment={selected.shipment} />
                 <span className="small">{selected.shipment.accountLabel ? 'Via ' + selected.shipment.accountLabel + ' · ' : ''}{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+fmtDateTime(selected.shipment.scanTime):''}
                 {selected.shipment.expectedDate?' · Expected delivery: '+fmtDate(selected.shipment.expectedDate):''}<br/>{selected.shipment.note}</span></div>
-              : <p className="small">Not fetched yet. Refresh tries courier accounts by AWB prefix (36 Delhivery first, 15 Xpressbees first) with automatic fallback.</p>}
+              : <p className="small">Not fetched yet. Refresh tries courier accounts by AWB pattern (36 Delhivery first, 15 Xpressbees first, D1/X1 DTDC first, 9-digit Delhivery B2B LR, Xpressbees B2B by vendor/type or 11/15-digit length — never 91/95 prefix) with automatic fallback.</p>}
               <button className="btn" disabled={busy} onClick={()=>refreshTracking(selected)}>Refresh shipment status</button>
 
               {selected.status==='Waiting for AWB' && <><hr/>
@@ -636,7 +636,7 @@ export default function Page() {
           </div>}
         </div>
         <div className="card"><h2>Skipped mails — info-mail filter</h2>
-          <p className="small">Only a mail with exactly one AWB starting 15 (Xpressbees) or 36 (Delhivery) becomes a ticket.
+          <p className="small">Only a mail with exactly one AWB — 15... (Xpressbees), 36... (Delhivery), D1.../X1... (DTDC) or a 9-digit LR number near LR/bulk words — becomes a ticket. 91/95 numbers are never counted (phone numbers).
           Mails with no such AWB, or many AWBs, are skipped and logged here so nothing is silently lost.
           {skippedMails ? <> Today: <b>{skippedMails.countToday}</b> skipped (no AWB: {skippedMails.noAwbToday} · multiple AWBs: {skippedMails.multipleAwbsToday}){skippedMails.filterEnabled ? '' : ' · Filter is OFF (EMAIL_REQUIRE_SINGLE_AWB=false)'}</> : ' Loading...'}</p>
           {skippedMails?.recent?.length ? skippedMails.recent.slice(0, 15).map(m=>(

@@ -154,8 +154,17 @@ Inbound workflow:
 3. Ticket appears in dashboard with AI category + assignee.
 
 **Strict single-AWB email filter (default ON).** care@ also receives many
-info/status mails, so only a mail containing **exactly one unique AWB
-starting with 15 (Xpressbees) or 36 (Delhivery)** becomes a ticket. The
+info/status mails, so only a mail containing **exactly one unique AWB —
+15... (Xpressbees), 36... (Delhivery), D1.../X1... (DTDC), or a 9-digit
+Delhivery B2B LR number near LR context words (LR, L.R., lr number, bulk)** —
+becomes a ticket. (DTDC pattern added with DTDC tracking so DTDC complaint
+mails ticket too; a mail mixing one DTDC AWB with one Delhivery/Xpressbees
+AWB counts as multiple and is skipped. Xpressbees B2B AWBs are deliberately
+NOT counted in mail: they are long numeric numbers and phone numbers also
+start with 91/95, so counting them would ticket every mail with a phone
+number. Xpressbees B2B orders are tracked from AWB Master instead. A bare
+9-digit number with no LR context is not counted either, so order/invoice
+numbers do not become tickets.) The
 same AWB repeated in subject and body counts once. A mail with no such
 AWB, or with 2+ different AWBs (e.g. a status mail listing 10-20
 shipments), creates **no ticket**; the webhook returns HTTP 200
@@ -164,7 +173,7 @@ n8n does not retry or error. AWB shape is 11-18 digits with digit
 boundaries, so 10-digit phone-like numbers, pincodes, dates, amounts and
 15/36 sequences buried inside longer order/reference numbers do not
 count. The ticket stores the verified AWB and courier hint from the
-prefix (36 Delhivery, 15 Xpressbees). Skipped mails are logged
+pattern (36 Delhivery, 15 Xpressbees, D1/X1 DTDC, 9-digit LR-context Delhivery B2B). Skipped mails are logged
 (sender, subject, reason, AWB count, first few AWBs, short snippet; no
 full body; latest 500 retained) under **Admin → Skipped mails**
 (Manager/Admin only), and the evening summary reports how many info
@@ -300,7 +309,7 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    adapter is connected. If a Delhivery token is missing, refresh returns
    labelled demo status and raises no anomaly tickets from demo data.
 
-## Multi-courier tracking: 3 Delhivery + 2 Xpressbees accounts
+## Multi-courier tracking: 3 Delhivery + 2 Xpressbees + Xpressbees B2B + DTDC
 
 One shared tracking service (`lib/courier.js`) is used by AWB Master refresh,
 ticket tracking refresh and AI-draft shipment facts. Routing by AWB prefix:
@@ -308,7 +317,28 @@ ticket tracking refresh and AI-draft shipment facts. Routing by AWB prefix:
 - AWB starts **36** → Delhivery accounts first (preferred service-type client
   first), then Xpressbees Account 1, then Account 2.
 - AWB starts **15** → Xpressbees Account 1, Account 2, then Delhivery accounts.
-- Other prefix → vendor hint first, then every configured account.
+- AWB starts **D1 or X1** (letter + digits, e.g. `D1023659017`) → DTDC first,
+  then Delhivery, then Xpressbees.
+- AWB is **exactly 9 digits** → Delhivery B2B bulk LR public API first
+  (`https://btob.api.delhivery.com/v2/track/{LR}?mwbn=true`, **no credential
+  needed**, verified live 21 Dec 2026 with LR `323444260`: DELIVERED,
+  Mohali→Ludhiana, master waybill returned), then fallback to other
+  couriers. Vendor/type hint Delhivery B2B/bulk/LR also routes there first
+  regardless of length. Anyone with an LR number can read this endpoint, so
+  it is used inside the dashboard only — never share LR links outside.
+  Optional override: `DELHIVERY_B2B_LR_TRACKING_URL`.
+- **Xpressbees B2B (Account 3, Global Tracking API) is never identified by a
+  91/95 prefix** — phone numbers start with 91/95 too. It is identified by:
+  (a) vendor/type hint — vendor says Xpressbees B2B/cargo/global, or row type
+  is B2B with an Xpressbees vendor → Global Tracking first;
+  (b) length only — numeric AWB of exactly **11 or 15 digits** (the B2B sample
+  lengths `91697698278` / `953668860200261`) not starting 36/15 → Global
+  Tracking first;
+  (c) fallback — Global Tracking tried last for any unresolved numeric AWB of
+  11+ digits. A 10-digit phone-like number never routes to B2B.
+- Other letter+digits AWB → Delhivery/Xpressbees first, DTDC as fallback.
+- Vendor hint DTDC overrides the pattern (DTDC first even for numeric AWBs);
+  Delhivery/Xpressbees vendor hints also order their courier first.
 
 "Not found" on one account automatically tries the next account/courier.
 Auth/config errors are recorded and also move on, so one bad account never
@@ -316,9 +346,10 @@ blocks the others. Final outcomes are distinct: **found** (courier + account
 that answered is shown on the AWB row and ticket), **not found** on any
 account, **all accounts errored**, or labelled **demo** only when no courier
 API is configured at all. Anomaly/proactive tickets are never raised from
-demo, not-found or error results. Xpressbees AWBs in a bulk refresh use the
-bulk endpoint (`GetCurrentShipmentStatus`) per account first, then fall back
-to per-AWB summary tracking (`GetShipmentAuditLog`) and full routing.
+demo, not-found or error results. Refresh uses per-AWB tracking through
+full routing (the Xpressbees bulk endpoint shape is unverified and unused).
+Xpressbees AddCargoManifestDetails (order creation) is intentionally NOT
+included — tracking only.
 
 Env vars (Vercel, then redeploy; never share values in chat/screenshots):
 
@@ -335,8 +366,16 @@ Env vars (Vercel, then redeploy; never share values in chat/screenshots):
   `XPRESSBEES_1_SECRET_KEY`, `XPRESSBEES_1_XB_KEY`
 - Xpressbees account 2: `XPRESSBEES_2_USERNAME`, `XPRESSBEES_2_PASSWORD`,
   `XPRESSBEES_2_SECRET_KEY`, `XPRESSBEES_2_XB_KEY`
+- Xpressbees B2B account 3: `XPRESSBEES_3_USERNAME`, `XPRESSBEES_3_PASSWORD`,
+  `XPRESSBEES_3_SECRET_KEY`, `XPRESSBEES_3_XB_KEY`
+- DTDC: `DTDC_API_KEY`, `DTDC_ACCESS_TOKEN`, `DTDC_TRACKING_PASSWORD`
+  (customer code `SL3283` and tracking username `SL3283_trk_json` are
+  documented defaults; override with `DTDC_CUSTOMER_CODE` /
+  `DTDC_TRACKING_USERNAME` if DTDC changes them. Optional:
+  `DTDC_SERVICE_TYPE`, `DTDC_TRACKING_URL`.)
 - Optional endpoint overrides: `XPRESSBEES_TOKEN_URL`,
-  `XPRESSBEES_TRACKING_URL`, `XPRESSBEES_BULK_TRACKING_URL`
+  `XPRESSBEES_TRACKING_URL`, `XPRESSBEES_BULK_TRACKING_URL`,
+  `XPRESSBEES_GLOBAL_TRACKING_URL`
   (defaults are the production URLs Xpressbees shared; token generation is
   `https://userauthapis.xbees.in/api/auth/generateToken`, Auth Type New).
 
@@ -361,3 +400,38 @@ rejection. Verify after env changes: Manager/Admin → AWB Master → **Test
 courier APIs** with one real 36-prefix and one real 15-prefix AWB; the
 diagnostic shows token result plus per-attempt HTTP status, response
 code/message and a sanitized response snippet (secrets redacted).
+
+
+**DTDC tracking format UNVERIFIED — diagnostic first.** Endpoint
+`https://blktracksvc.dtdc.com/dtdc-api/rest/JSONCnTrk/getTrackDetails`,
+customer_code `SL3283`, service_type_id options PREMIUM/PRIORITY/GROUND
+EXPRESS; DTDC advised trying service type "B2C PRIORITY" or
+"B2C SMART EXPRESS" in the payload. No public exact request sample exists,
+so the adapter tries bounded body shapes in order — `{cnNo, customerCode,
+serviceType}`, `{cnNo}`, `{strCnno, customerCode}`, `{awbNo, customerCode,
+serviceType}`, `{awbNo}`, `{consignmentNo, customerCode}`,
+`{trackingNo, customerCode}`, `{cnno, customerCode}`,
+`{cnNo, customer_code, service_type_id}`, `{awb, customerCode}`, then the
+alternate B2C service type — with `api-key` + `x-access-token` headers
+first and basic-auth tracking credentials as a secondary attempt. It stops
+on the first real parsed status and caches that shape in-process.
+Responses are parsed flexibly (nested status/location/date fields;
+Delivered/Out for Delivery/In Transit/NDR/RTO wording maps to stages).
+Verify after env changes: AWB Master → **Test courier APIs** with
+`D1023659017` (public DTDC page: Delivered 9 Nov 2026, Delhi→Tirupati) and
+`X1005391104`. If it fails, screenshot the per-attempt DTDC responses
+(sanitized, secrets redacted) and ask DTDC for one sample
+getTrackDetails request/response to pin the exact field names.
+
+**Xpressbees B2B Global Tracking auth UNVERIFIED — diagnostic first.**
+Account 3 tracks via `GET https://global-api.xbees.in/global/v1/tracking/{AWB}`.
+Token generation is the documented flow and happens internally — nobody
+generates a token manually. Which auth header the Global API expects is not
+documented, so bounded variants are tried in order: `token` +
+`versionnumber: v1` (documented Xpressbees style), `Authorization: Bearer`,
+`XB-Key`, then no auth; the first style that returns a real status is cached
+in-process. Responses are parsed flexibly (nested status/location/date
+fields mapped to stages). Verify after env changes: AWB Master → **Test
+courier APIs** with `91697698278` and `953668860200261`; if it fails,
+screenshot the per-attempt Global Tracking responses (sanitized, secrets
+redacted) and ask Xpressbees which header the Global API expects.
