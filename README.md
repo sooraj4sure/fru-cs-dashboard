@@ -410,19 +410,24 @@ code/message and a sanitized response snippet (secrets redacted).
 Endpoint `https://blktracksvc.dtdc.com/dtdc-api/rest/JSONCnTrk/getTrackDetails`.
 The primary attempt is exactly DTDC's sample: headers
 `Content-Type: application/json` and
-`x-access-token: <tracking-username>:<token>` (username default
+`x-access-token: <tracking-username>:<token>` (tracking username default
 `SL3283_trk_json`; `DTDC_ACCESS_TOKEN` holds only the token part after the
 colon, or the full `username:token` value), **no api-key header**, and body
 `{"trkType":"cnno","strcnno":"<awb>","addtnlDtl":"Y"}` with **no service
-type**. DTDC confirmed the keys are active/working; live auth is verified
-by running the diagnostic. A documented-sample found/not-found answer is
+type**. DTDC confirmed the keys are active/working, and live auth +
+response shape were verified 23 Dec 2026: HTTP 200
+`{"errorDetails":null,"status":"SUCCESS","statusCode":200,"statusFlag":true,"trackDetails":[...]}`
+with entries carrying `strAction`/`strCode` (e.g. Pickup Awaited/PCAW),
+`strActionDate` DDMMYYYY + `strActionTime` HHMM (IST), `sTrRemarks`,
+`strDestination`/`strDestinationCode`, `strManifestNo`, oldest-first —
+the latest entry is the current status/stage, full bounded scan history
+is kept, and empty `trackDetails` on SUCCESS is terminal not-found. A documented-sample found/not-found answer is
 terminal for DTDC. Previous bounded header/body variants (api-key/access
 token name variants, Bearer, basic auth; `cnNo`/`strCnno`/`awbNo`/
 `consignmentNo`/`trackingNo`/`cnno`/`awb` shapes) run only as fallback
 after primary auth or validation failure, and a successful fallback
-combination + shape is cached in-process. Responses are parsed flexibly
-(nested status/location/date fields; Delivered/Out for Delivery/In
-Transit/NDR/RTO wording maps to stages). Verify after env changes: AWB
+combination + shape is cached in-process. Legacy fallback responses are
+still parsed flexibly (nested status/location/date fields). Verify after env changes: AWB
 Master → **Test courier APIs** with `D1023659017` (public DTDC page:
 Delivered 9 Nov 2026, Delhi→Tirupati; expect Delivered via the attempt
 labelled **DTDC documented sample**) and `X1005391104`. If the documented
