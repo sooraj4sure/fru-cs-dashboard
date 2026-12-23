@@ -19,6 +19,9 @@ export default function AwbMaster({ setNotice, onChanged }) {
   const [fClient, setFClient] = useState('All');
   const [fDate, setFDate] = useState('');
   const [detail, setDetail] = useState(null);
+  const [bdText, setBdText] = useState('');
+  const [bdPreview, setBdPreview] = useState(null);
+  const [bdResult, setBdResult] = useState(null);
   const [testAwb, setTestAwb] = useState('');
   const [diag, setDiag] = useState(null);
 
@@ -65,6 +68,44 @@ export default function AwbMaster({ setNotice, onChanged }) {
     setBusy(false);
   }
 
+  async function bdCall(path, payload) {
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload || {}) });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'Blue Dart request failed');
+    return d;
+  }
+  async function previewBlueDart() {
+    setBusy(true);
+    try {
+      const d = await bdCall('/api/awb-master/bluedart/preview', { text: bdText });
+      setBdPreview(d); setBdResult(null);
+      setNotice(`Blue Dart preview: ${d.found} AWBs found, ${d.newCount} new, ${d.existingCount} already in master, ${d.duplicates} repeats, ${d.invalidCount} ignored numbers`);
+    } catch (e) { setNotice(e.message); }
+    setBusy(false);
+  }
+  async function importBlueDart() {
+    setBusy(true);
+    try {
+      const d = await bdCall('/api/awb-master/bluedart/import', { text: bdText });
+      setBdResult(d); setBdPreview(null);
+      setNotice(`Blue Dart: ${d.inserted} added, ${d.existing} already present. ` +
+        (d.agentTrigger?.triggered ? 'Agent triggered immediately - client name/status will fill in shortly.'
+          : d.agentTrigger?.note || 'Agent queued.'));
+      await load(); onChanged?.();
+    } catch (e) { setNotice(e.message); }
+    setBusy(false);
+  }
+  async function runBlueDartAgent() {
+    setBusy(true);
+    try {
+      const d = await bdCall('/api/awb-master/bluedart/run-agent', {});
+      setNotice(`Blue Dart agent: ${d.pendingCount} pending details, ${d.statusDueCount} status due. ` +
+        (d.agentTrigger?.triggered ? 'Triggered now.' : d.agentTrigger?.note || ''));
+      await load();
+    } catch (e) { setNotice(e.message); }
+    setBusy(false);
+  }
+
   async function runDiagnostic() {
     setBusy(true);
     try {
@@ -81,14 +122,14 @@ export default function AwbMaster({ setNotice, onChanged }) {
 
   const rows = data?.rows || [];
   const vendors = useMemo(() => [...new Set(rows.map(r => r.vendor).filter(Boolean))], [rows]);
-  const clients = useMemo(() => [...new Set(rows.map(r => r.client).filter(Boolean))].sort(), [rows]);
+  const clients = useMemo(() => [...new Set(rows.map(r => r.clientName || r.client).filter(Boolean))].sort(), [rows]);
   const visible = rows.filter(r =>
     (fStage === 'All' || r.stage === fStage) &&
     (fVendor === 'All' || r.vendor === fVendor) &&
     (fType === 'All' || r.serviceType === fType) &&
-    (fClient === 'All' || r.client === fClient) &&
+    (fClient === 'All' || (r.clientName || r.client) === fClient) &&
     (!fDate || r.bookingDate === fDate) &&
-    JSON.stringify([r.awb, r.client, r.orderNo, r.phone, r.consignee, r.destination]).toLowerCase().includes(q.toLowerCase()));
+    JSON.stringify([r.awb, r.client, r.clientName, r.orderNo, r.referenceNo, r.phone, r.consignee, r.destination, r.from, r.to]).toLowerCase().includes(q.toLowerCase()));
   const maxStage = Math.max(1, ...STAGES.map(s => data?.stageCounts?.[s] || 0));
   const alert = data?.alert;
 
@@ -128,6 +169,39 @@ export default function AwbMaster({ setNotice, onChanged }) {
         `${b.fileName} · ${fmtDT(b.at)} · +${b.inserted} new, ${b.duplicates} dup, ${b.errorCount} err`).join('  |  ')}</p>}
     </div>
 
+
+    <div className="card">
+      <div className="card-head"><h2>Blue Dart — paste messy text</h2>
+        <button className="btn" disabled={busy} onClick={runBlueDartAgent}>{busy ? 'Working...' : '▶ Run Blue Dart agent now'}</button></div>
+      <p className="small">No Blue Dart Excel/MIS and no usable API, so paste the message/text you receive.
+        All 11-digit Blue Dart AWBs are extracted, duplicates removed. On confirm, rows are added and the
+        office-PC agent runs <b>immediately</b> (portal login, client name + status), then every hour.
+        {data.bluedart ? ` Blue Dart rows: ${data.bluedart.total} · details pending: ${data.bluedart.pending}` +
+          (data.bluedart.stalePending ? ` · ⚠ ${data.bluedart.stalePending} pending over 1 hour (check agent PC)` : '') +
+          (data.bluedart.lastAgentUpdateAt ? ` · last agent update ${fmtDT(data.bluedart.lastAgentUpdateAt)}` : '') +
+          (data.bluedart.agentSecretConfigured ? '' : ' · ⚠ BLUEDART_AGENT_SECRET not set in Vercel yet') : ''}</p>
+      <label>Paste Blue Dart text (AWBs comma / space / newline separated, or full message)
+        <textarea placeholder={'e.g. Today Blue Dart booked: 53710656720, 58175458390, 58175470113'}
+          value={bdText} onChange={e => { setBdText(e.target.value); setBdPreview(null); }} /></label>
+      <div className="row">
+        <button className="btn" disabled={busy || !bdText.trim()} onClick={previewBlueDart}>Preview AWBs</button>
+        <button className="btn primary" disabled={busy || !bdPreview || (bdPreview.newCount === 0 && bdPreview.existingCount === 0)}
+          onClick={importBlueDart}>Confirm add + run agent now</button>
+      </div>
+      {bdPreview && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Preview:</b> {bdPreview.found} found · {bdPreview.newCount} new · {bdPreview.existingCount} already in master ·
+        {' '}{bdPreview.duplicates} repeat duplicates · {bdPreview.invalidCount} ignored numbers
+        {bdPreview.newAwbs.length > 0 && <><br />New: {bdPreview.newAwbs.join(', ')}</>}
+        {bdPreview.existingAwbs.length > 0 && <><br />Already present: {bdPreview.existingAwbs.join(', ')}</>}
+        {bdPreview.invalid.length > 0 && <><br /><span className="small">Ignored (not 11-digit): {bdPreview.invalid.join(', ')}</span></>}
+      </div>}
+      {bdResult && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Added:</b> {bdResult.inserted} new · {bdResult.existing} already present · {bdResult.duplicates} repeats skipped.
+        <br />{bdResult.agentTrigger?.triggered ? '✓ Agent triggered immediately.'
+          : 'Agent queued - ' + (bdResult.agentTrigger?.note || 'office-PC agent will pick up within ~2 minutes.')}
+        {' '}Client name/status will appear here after the agent run; press Refresh / reopen AWB Master to see it.
+      </div>}
+    </div>
 
     <div className="card">
       <h3>Test courier APIs</h3>
@@ -215,15 +289,15 @@ export default function AwbMaster({ setNotice, onChanged }) {
         <label>Booking date<input type="date" value={fDate} onChange={e => setFDate(e.target.value)} /></label>
       </div>
       <div className="table-wrap awb-table"><table>
-        <thead><tr><th>AWB</th><th>Client / Order</th><th>Vendor · Type</th><th>Booked</th><th>Destination</th>
+        <thead><tr><th>AWB</th><th>Client Name / Reference</th><th>Vendor · Type</th><th>Booked</th><th>Destination</th>
           <th>COD / Value</th><th>Stage</th><th>Last scan</th><th>Expected</th><th>Ticket</th><th></th></tr></thead>
         <tbody>{visible.slice(0, 300).map(r => (
           <tr key={r.id} className="awb-row" onClick={() => setDetail(detail?.id === r.id ? null : r)}>
             <td><b>{r.awb}</b>{r.trackingDemo && <><br /><span className="small">demo tracking</span></>}</td>
-            <td>{r.client || '-'}<br /><span className="small">{r.orderNo || ''}</span></td>
+            <td>{r.clientName || r.client || (r.detailsPending ? '⏳ details pending' : '-')}<br /><span className="small">{r.referenceNo || r.orderNo || ''}</span></td>
             <td>{r.trackingCourier || r.vendor || '-'}<br /><span className="small">{r.trackingAccount || r.serviceType}</span></td>
             <td>{fmtDate(r.bookingDate)}</td>
-            <td>{r.destination || '-'}{r.destinationPincode ? ' ' + r.destinationPincode : ''}</td>
+            <td>{r.from ? r.from + ' → ' : ''}{r.to || r.destination || '-'}{r.destinationPincode ? ' ' + r.destinationPincode : ''}</td>
             <td>{money(r.codAmount)} / {money(r.value)}</td>
             <td><span className={stageClass(r.stage)}>{r.stage}</span><br /><span className="small">{r.status || 'not tracked yet'}</span></td>
             <td>{fmtDT(r.lastScanAt)}<br /><span className="small">{r.location || ''}</span></td>
@@ -237,13 +311,15 @@ export default function AwbMaster({ setNotice, onChanged }) {
     </div>
 
     {detail && <div className="card detail">
-      <div className="card-head"><h2>{detail.awb} — {detail.client || 'Client unknown'}</h2>
+      <div className="card-head"><h2>{detail.awb} — {detail.clientName || detail.client || (detail.detailsPending ? 'Blue Dart details pending' : 'Client unknown')}</h2>
         <button className="chip" onClick={() => setDetail(null)}>Close</button></div>
       <span className={stageClass(detail.stage)}>{detail.stage}</span>
       <span className="badge">{detail.trackingCourier || detail.vendor} · {detail.trackingAccount || detail.serviceType}</span>
       {detail.ticketState !== 'none' && <span className="badge proactive-badge">PROACTIVE ticket {detail.ticketId} · {detail.ticketAnomaly} · {detail.ticketState} · {detail.ticketAssignee}</span>}
       <div className="pickup-grid">
-        {[['Order no', detail.orderNo], ['Consignee', detail.consignee], ['Phone', detail.phone], ['Email', detail.email],
+        {[['Client Name', detail.clientName], ['Reference No', detail.referenceNo], ['From', detail.from], ['To', detail.to],
+          ['Blue Dart service', detail.bdService], ['Product type', detail.productType], ['Weight', detail.weight],
+          ['Details pending', detail.detailsPending ? 'Yes - agent queued' : ''], ['Order no', detail.orderNo], ['Consignee', detail.consignee], ['Phone', detail.phone], ['Email', detail.email],
           ['Destination', (detail.destination || '') + ' ' + (detail.destinationPincode || '')],
           ['Booking date', fmtDate(detail.bookingDate)], ['COD', money(detail.codAmount)], ['Value', money(detail.value)],
           ['Status', detail.status || 'not tracked yet'], ['Location', detail.location],

@@ -309,6 +309,40 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    adapter is connected. If a Delhivery token is missing, refresh returns
    labelled demo status and raises no anomaly tickets from demo data.
 
+## Blue Dart paste-import + office-PC agent
+
+Blue Dart has no usable tracking API for FR U (licence mismatch, 23 Dec
+2026) and sends no MIS/Excel, so Blue Dart runs on paste + portal agent:
+
+1. Manager pastes messy Blue Dart text in **AWB Master -> Blue Dart**.
+   All 11-digit AWBs are extracted (comma/space/newline/message/URL),
+   duplicates and non-11-digit numbers shown in preview. Confirm add
+   inserts rows `vendor=Blue Dart`, `source=Blue Dart paste`,
+   `detailsPending=true` and triggers the agent **immediately**
+   (POST `BLUEDART_AGENT_WEBHOOK` n8n webhook if configured).
+2. Office-PC agent (`fru-bluedart-agent.zip`, Node + Playwright) polls
+   `GET /api/agent/bluedart/pending` every ~90s, so paste -> pickup is
+   ~2 minutes even without n8n. It logs in to the corporate portal
+   (no captcha/OTP; session expires quickly, fresh login each run),
+   tracks comma-separated batches, expands More Details, extracts
+   Customer Name (most important: which FR U client/ID), Reference No,
+   Service, Pickup Date, From/To, Product Type, Weight, Status,
+   Expected Date, and posts `POST /api/agent/bluedart/update`.
+   Client name clears `detailsPending`; stage/anomaly/proactive ticket
+   logic runs with client name + Blue Dart partner.
+3. Hourly: n8n Workflow 06 (`06-fru-bluedart-agent-trigger.json`) has an
+   hourly schedule + paste webhook, both calling
+   `POST /api/agent/bluedart/trigger`; non-delivered Blue Dart rows are
+   status-rechecked by the agent, stale pending (>1h) is flagged.
+   **Run Blue Dart agent now** button re-triggers anytime.
+4. Env (Vercel): `BLUEDART_AGENT_SECRET` (required, protects agent APIs
+   via `x-agent-secret`; same value in agent `.env` on office PC only),
+   `BLUEDART_AGENT_WEBHOOK` (optional n8n production webhook URL).
+   Portal username/password live ONLY in agent `.env`, never Vercel/chat.
+5. Blue Dart rows are excluded from courier-API refresh (11-digit would
+   misroute to Xpressbees B2B); Refresh all triggers the agent instead.
+
+
 ## Multi-courier tracking: 3 Delhivery + 2 Xpressbees + Xpressbees B2B + DTDC
 
 One shared tracking service (`lib/courier.js`) is used by AWB Master refresh,
