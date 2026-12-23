@@ -368,11 +368,15 @@ Env vars (Vercel, then redeploy; never share values in chat/screenshots):
   `XPRESSBEES_2_SECRET_KEY`, `XPRESSBEES_2_XB_KEY`
 - Xpressbees B2B account 3: `XPRESSBEES_3_USERNAME`, `XPRESSBEES_3_PASSWORD`,
   `XPRESSBEES_3_SECRET_KEY`, `XPRESSBEES_3_XB_KEY`
-- DTDC: `DTDC_API_KEY`, `DTDC_ACCESS_TOKEN`, `DTDC_TRACKING_PASSWORD`
-  (customer code `SL3283` and tracking username `SL3283_trk_json` are
-  documented defaults; override with `DTDC_CUSTOMER_CODE` /
-  `DTDC_TRACKING_USERNAME` if DTDC changes them. Optional:
-  `DTDC_SERVICE_TYPE`, `DTDC_TRACKING_URL`.)
+- DTDC: `DTDC_ACCESS_TOKEN` only is required for tracking. Put **only the
+  token part after the colon** in it (the dashboard prepends
+  `<tracking-username>:`; a full `username:token` value is also accepted
+  as-is). Tracking username `SL3283_trk_json` and customer code `SL3283`
+  are defaults; override with `DTDC_TRACKING_USERNAME` /
+  `DTDC_CUSTOMER_CODE` if DTDC changes them. `DTDC_API_KEY` and
+  `DTDC_TRACKING_PASSWORD` are no longer required for tracking and are
+  kept only as optional legacy fallback. Optional: `DTDC_SERVICE_TYPE`,
+  `DTDC_TRACKING_URL`.)
 - Optional endpoint overrides: `XPRESSBEES_TOKEN_URL`,
   `XPRESSBEES_TRACKING_URL`, `XPRESSBEES_BULK_TRACKING_URL`,
   `XPRESSBEES_GLOBAL_TRACKING_URL`
@@ -402,39 +406,31 @@ diagnostic shows token result plus per-attempt HTTP status, response
 code/message and a sanitized response snippet (secrets redacted).
 
 
-**DTDC tracking format UNVERIFIED — diagnostic first.** Endpoint
-`https://blktracksvc.dtdc.com/dtdc-api/rest/JSONCnTrk/getTrackDetails`,
-customer_code `SL3283`, service_type_id options PREMIUM/PRIORITY/GROUND
-EXPRESS; DTDC advised trying service type "B2C PRIORITY" or
-"B2C SMART EXPRESS" in the payload. No public exact request sample exists,
-so the adapter first discovers the auth headers: bounded combinations
-(`api-key + x-access-token`, `X-Api-Key + x-access-token`,
-`apiKey + accessToken`, `Authorization Bearer accessToken + api-key`,
-`x-access-token` only, `api-key` only, `X-Access-Token + api-key`, basic
-auth, and basic auth + api-key/x-access-token headers) are tried with the
-first body shape until one is not auth-rejected (HTTP 401/403). This matters
-because the first live diagnostic (21 Dec 2026) returned HTTP 401 with an
-empty body for both original auth modes. Once a combination passes auth,
-bounded body shapes continue with that combination only — `{cnNo,
-customerCode, serviceType}`, `{cnNo}`, `{strCnno, customerCode}`, `{awbNo,
-customerCode, serviceType}`, `{awbNo}`, `{consignmentNo, customerCode}`,
-`{trackingNo, customerCode}`, `{cnno, customerCode}`, `{cnNo, customer_code,
-service_type_id}`, `{awb, customerCode}`, then the alternate B2C service
-type. It stops on the first real parsed status and caches the working
-combination + shape in-process. If every combination returns 401/403, first
-recheck that `DTDC_API_KEY` and `DTDC_ACCESS_TOKEN` are not swapped, have no
-spaces, and `DTDC_TRACKING_PASSWORD` is exact; redeploy and retest. If it is
-still all 401, ask DTDC whether the API key needs activation / IP whitelist
-and for one sample request including the exact auth header names.
-Responses are parsed flexibly (nested status/location/date fields;
-Delivered/Out for Delivery/In Transit/NDR/RTO wording maps to stages).
-Verify after env changes: AWB Master → **Test courier APIs** with
-`D1023659017` (public DTDC page: Delivered 9 Nov 2026, Delhi→Tirupati) and
-`X1005391104`. The per-attempt list shows each header-combination name
-(never values), body shape, HTTP status and sanitized response. If it
-fails, screenshot that section and ask DTDC for one sample
-getTrackDetails request/response, including auth header names, to pin the
-exact format.
+**DTDC documented sample pinned (supplied by DTDC 23 Dec 2026).**
+Endpoint `https://blktracksvc.dtdc.com/dtdc-api/rest/JSONCnTrk/getTrackDetails`.
+The primary attempt is exactly DTDC's sample: headers
+`Content-Type: application/json` and
+`x-access-token: <tracking-username>:<token>` (username default
+`SL3283_trk_json`; `DTDC_ACCESS_TOKEN` holds only the token part after the
+colon, or the full `username:token` value), **no api-key header**, and body
+`{"trkType":"cnno","strcnno":"<awb>","addtnlDtl":"Y"}` with **no service
+type**. DTDC confirmed the keys are active/working; live auth is verified
+by running the diagnostic. A documented-sample found/not-found answer is
+terminal for DTDC. Previous bounded header/body variants (api-key/access
+token name variants, Bearer, basic auth; `cnNo`/`strCnno`/`awbNo`/
+`consignmentNo`/`trackingNo`/`cnno`/`awb` shapes) run only as fallback
+after primary auth or validation failure, and a successful fallback
+combination + shape is cached in-process. Responses are parsed flexibly
+(nested status/location/date fields; Delivered/Out for Delivery/In
+Transit/NDR/RTO wording maps to stages). Verify after env changes: AWB
+Master → **Test courier APIs** with `D1023659017` (public DTDC page:
+Delivered 9 Nov 2026, Delhi→Tirupati; expect Delivered via the attempt
+labelled **DTDC documented sample**) and `X1005391104`. If the documented
+sample still returns 401, recheck that `DTDC_ACCESS_TOKEN` contains only
+the token part after the colon (not the username), with no spaces, then
+redeploy and retest; if it persists, ask DTDC to rotate/activate the
+token. The per-attempt list shows each attempt label (never values), body
+shape, HTTP status and sanitized response.
 
 **Xpressbees B2B Global Tracking auth UNVERIFIED — diagnostic first.**
 Account 3 tracks via `GET https://global-api.xbees.in/global/v1/tracking/{AWB}`.
