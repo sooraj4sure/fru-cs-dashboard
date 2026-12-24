@@ -7,7 +7,7 @@ const fmtDT = (v) => { if (!v) return '-'; const d = new Date(v); return isNaN(d
 const money = (v) => v == null || v === '' ? '-' : '₹' + Number(v).toLocaleString('en-IN');
 const stageClass = (s) => 'badge stage-' + String(s || 'Unknown').toLowerCase().replace(/[^a-z]+/g, '-');
 
-export default function AwbMaster({ setNotice, onChanged }) {
+export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [paste, setPaste] = useState('');
@@ -24,6 +24,10 @@ export default function AwbMaster({ setNotice, onChanged }) {
   const [bdResult, setBdResult] = useState(null);
   const [testAwb, setTestAwb] = useState('');
   const [diag, setDiag] = useState(null);
+  const [bulkPaste, setBulkPaste] = useState('');
+  const [bulkRows, setBulkRows] = useState([]);
+  const [bulkClient, setBulkClient] = useState('All');
+  const [bulkProgress, setBulkProgress] = useState('');
 
   async function load() {
     const r = await fetch('/api/awb-master');
@@ -120,9 +124,78 @@ export default function AwbMaster({ setNotice, onChanged }) {
     setBusy(false);
   }
 
+  async function bulkCall(payload) {
+    const r = await fetch('/api/awb-master/bulk-status', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'Bulk status failed');
+    return d;
+  }
+  async function runBulk(payload, label) {
+    setBusy(true); setBulkRows([]); setBulkClient('All');
+    try {
+      const parsed = await bulkCall({ action: 'parse', ...payload });
+      const records = parsed.records || [];
+      if (!records.length) { setNotice('Bulk status: no valid AWBs found in ' + label); setBusy(false); return; }
+      setNotice(`Bulk status: ${records.length} AWBs found${parsed.duplicates ? `, ${parsed.duplicates} duplicates removed` : ''}. Fetching live status, no tickets will be created.`);
+      const out = [];
+      for (let i = 0; i < records.length; i += 50) {
+        setBulkProgress(`Fetching ${Math.min(i + 50, records.length)} of ${records.length} AWBs...`);
+        const d = await bulkCall({ action: 'fetch', records: records.slice(i, i + 50) });
+        out.push(...d.rows); setBulkRows([...out]);
+      }
+      setBulkProgress('');
+      const found = out.filter(r => r.trackingOutcome === 'found').length;
+      setNotice(`Bulk status done: ${out.length} checked, ${found} found, ${out.length - found} not found/failed. No tickets created, nothing saved to AWB Master.`);
+    } catch (e) { setBulkProgress(''); setNotice('Bulk status failed: ' + e.message); }
+    setBusy(false);
+  }
+  async function onBulkFile(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    let binary = ''; const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    await runBulk({ fileName: file.name, xlsxBase64: btoa(binary) }, file.name);
+    e.target.value = '';
+  }
+  async function removeLot(batch) {
+    if (!window.confirm(`Remove lot "${batch.fileName}" (${batch.inserted} AWBs) from AWB Master? Next upload will not merge with this lot. Tickets already created will not be deleted.`)) return;
+    setBusy(true);
+    try {
+      const r = await fetch('/api/awb-master/remove-lot', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ batchId: batch.id }) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Remove lot failed'); return; }
+      setNotice(`Lot removed: ${d.fileName}, ${d.removedRows} AWB rows deleted from AWB Master.`);
+      await load(); onChanged?.();
+    } catch (e) { setNotice('Remove lot failed: ' + e.message); }
+    setBusy(false);
+  }
   const rows = data?.rows || [];
   const vendors = useMemo(() => [...new Set(rows.map(r => r.vendor).filter(Boolean))], [rows]);
   const clients = useMemo(() => [...new Set(rows.map(r => r.clientName || r.client).filter(Boolean))].sort(), [rows]);
+  const downloadCsv = (list, name) => {
+    const cols = [['AWB', r => r.awb], ['Client Name', r => r.clientName || r.client || ''],
+      ['Reference / Order', r => r.referenceNo || r.orderNo || ''], ['Vendor', r => r.trackingCourier || r.vendor || ''],
+      ['Account', r => r.trackingAccount || ''], ['Type', r => r.serviceType || ''],
+      ['Booking Date', r => r.bookingDate || ''], ['From', r => r.from || ''],
+      ['Destination', r => r.to || r.destination || ''], ['Destination Pincode', r => r.destinationPincode || ''],
+      ['Stage', r => r.stage || ''], ['Status', r => r.status || ''], ['Location', r => r.location || ''],
+      ['Last Scan', r => r.lastScanAt || ''], ['Expected Delivery', r => r.expectedDate || ''],
+      ['COD Amount', r => r.codAmount ?? ''], ['Value', r => r.value ?? ''],
+      ['Consignee', r => r.consignee || ''], ['Phone', r => r.phone || ''],
+      ['Last Checked', r => r.lastCheckedAt || '']];
+    const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const sorted = [...list].sort((a, b) => String(a.clientName || a.client || '')
+      .localeCompare(String(b.clientName || b.client || '')) || String(a.awb).localeCompare(String(b.awb)));
+    const csv = '\ufeff' + [cols.map(c => esc(c[0])).join(','),
+      ...sorted.map(r => cols.map(c => esc(c[1](r))).join(','))].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = name + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.click(); URL.revokeObjectURL(a.href);
+  };
   const visible = rows.filter(r =>
     (fStage === 'All' || r.stage === fStage) &&
     (fVendor === 'All' || r.vendor === fVendor) &&
@@ -133,6 +206,55 @@ export default function AwbMaster({ setNotice, onChanged }) {
   const maxStage = Math.max(1, ...STAGES.map(s => data?.stageCounts?.[s] || 0));
   const alert = data?.alert;
 
+  const bulkCard = (<>
+    <div className="card">
+      <div className="card-head"><h2>Bulk status check — separate, no tickets</h2></div>
+      <p className="small">Admin/Manager only. Upload Excel or paste rows with AWB, client and vendor.
+        Live status is fetched for all AWBs. Nothing is saved to AWB Master and <b>no tickets are created</b>.
+        Then download all at once, or select one client and download only that client.</p>
+      <label>Excel file<input type="file" accept=".xlsx" disabled={busy} onChange={onBulkFile} /></label>
+      <label>Or paste rows (with header row)
+        <textarea rows={4} value={bulkPaste} onChange={e => setBulkPaste(e.target.value)}
+          placeholder={'AWB_NO\tMerchant_Name\tVendor_Name\n3617...\tClient Name\tDelhivery'} /></label>
+      <div className="row">
+        <button className="btn primary" disabled={busy || !bulkPaste.trim()}
+          onClick={() => runBulk({ text: bulkPaste }, 'pasted rows')}>Fetch status for all</button>
+        {bulkProgress && <span className="small">{bulkProgress}</span>}
+        {(bulkRows.length > 0 || bulkPaste) && <button className="btn" disabled={busy}
+          onClick={() => { setBulkRows([]); setBulkPaste(''); setBulkClient('All'); setBulkProgress('');
+            setNotice('Bulk lot cleared. Upload next file fresh, it will not merge.'); }}>
+          Remove lot</button>}
+      </div>
+      {bulkRows.length > 0 && (<>
+        <div className="row awb-filters">
+          <label>Client<select value={bulkClient} onChange={e => setBulkClient(e.target.value)}>
+            <option>All</option>
+            {[...new Set(bulkRows.map(r => r.clientName || r.client).filter(Boolean))].sort()
+              .map(v => <option key={v}>{v}</option>)}
+          </select></label>
+          <button className="btn primary" onClick={() => downloadCsv(
+            bulkClient === 'All' ? bulkRows : bulkRows.filter(r => (r.clientName || r.client) === bulkClient),
+            bulkClient === 'All' ? 'bulk-status-all-clients' : 'bulk-status-' + bulkClient.replace(/[^a-z0-9]+/gi, '-'))}>
+            Download {bulkClient === 'All' ? 'all' : bulkClient} CSV
+            ({bulkClient === 'All' ? bulkRows.length : bulkRows.filter(r => (r.clientName || r.client) === bulkClient).length})
+          </button>
+          <span className="small">{bulkRows.filter(r => r.trackingOutcome === 'found').length} found ·
+            {' '}{bulkRows.filter(r => r.trackingOutcome !== 'found').length} not found/failed</span>
+        </div>
+        <div className="table-wrap awb-table"><table>
+          <thead><tr><th>AWB</th><th>Client</th><th>Vendor</th><th>Stage</th><th>Status</th><th>Location</th><th>Expected</th></tr></thead>
+          <tbody>{bulkRows.filter(r => bulkClient === 'All' || (r.clientName || r.client) === bulkClient)
+            .slice(0, 300).map(r => (
+            <tr key={r.awb}><td><b>{r.awb}</b></td><td>{r.clientName || r.client || '-'}</td>
+              <td>{r.trackingCourier || r.vendor || '-'}</td>
+              <td><span className={stageClass(r.stage)}>{r.stage}</span></td>
+              <td>{r.status || r.trackingOutcome}</td><td>{r.location || '-'}</td>
+              <td>{fmtDate(r.expectedDate)}</td></tr>))}</tbody></table></div>
+      </>)}
+    </div>
+
+  </>);
+  if (bulkOnly) return bulkCard;
   if (!data) return <div className="skeleton skel-card"></div>;
   return (<>
     {alert && alert.state !== 'received' && (
@@ -165,8 +287,14 @@ export default function AwbMaster({ setNotice, onChanged }) {
         {result.errors.length > 0 && <ul className="awb-errors">{result.errors.slice(0, 30).map((e, i) =>
           <li key={i}>Row {e.row}{e.awb ? ' (' + e.awb + ')' : ''}: {e.reason}</li>)}</ul>}
       </div>}
-      {data.batches.length > 0 && <p className="small">Recent uploads: {data.batches.slice(0, 5).map(b =>
-        `${b.fileName} · ${fmtDT(b.at)} · +${b.inserted} new, ${b.duplicates} dup, ${b.errorCount} err`).join('  |  ')}</p>}
+      {data.batches.length > 0 && <div className="small"><b>Recent lots:</b>
+        {data.batches.slice(0, 5).map(b => (
+          <div key={b.id} className="row" style={{ alignItems: 'center' }}>
+            <span>{b.fileName} · {fmtDT(b.at)} · +{b.inserted} new, {b.duplicates} dup, {b.errorCount} err</span>
+            <button className="btn ghost" disabled={busy} onClick={() => removeLot(b)}>Remove lot</button>
+          </div>))}
+        <span>Remove a lot before next day upload so files do not merge. Tickets already created stay.</span>
+      </div>}
     </div>
 
 
@@ -287,6 +415,11 @@ export default function AwbMaster({ setNotice, onChanged }) {
         <label>Type<select value={fType} onChange={e => setFType(e.target.value)}><option>All</option>{['C2C','B2B','B2C'].map(v => <option key={v}>{v}</option>)}</select></label>
         <label>Client<select value={fClient} onChange={e => setFClient(e.target.value)}><option>All</option>{clients.map(v => <option key={v}>{v}</option>)}</select></label>
         <label>Booking date<input type="date" value={fDate} onChange={e => setFDate(e.target.value)} /></label>
+      </div>
+      <div className="row">
+        <button className="btn primary" onClick={() => downloadCsv(visible, 'awb-status-clientwise')}>
+          Download status CSV ({visible.length})</button>
+        <span className="small">Client-wise sorted. Select one Client above to download only that client, or All for every client.</span>
       </div>
       <div className="table-wrap awb-table"><table>
         <thead><tr><th>AWB</th><th>Client Name / Reference</th><th>Vendor · Type</th><th>Booked</th><th>Destination</th>

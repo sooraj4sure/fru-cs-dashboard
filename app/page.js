@@ -403,8 +403,8 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
-  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', awb:'AWB Master', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
   const goTab = (k) => { setTab(k); setSideOpen(false); };
 
   return (
@@ -605,6 +605,7 @@ export default function Page() {
       </>}
 
       {tab==='awb' && isAdminMgr && <AwbMaster setNotice={setNotice} onChanged={loadAll} />}
+      {tab==='bulk' && isAdminMgr && <AwbMaster bulkOnly setNotice={setNotice} onChanged={loadAll} />}
 
       {tab==='booking' && <>
         <div className="card"><h2>Book Pickup / Shipment</h2>
