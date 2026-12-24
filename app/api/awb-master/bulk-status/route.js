@@ -34,7 +34,8 @@ export async function POST(req) {
   if (body.action === 'fetch') {
     const records = Array.isArray(body.records) ? body.records.slice(0, 100) : [];
     if (!records.length) return NextResponse.json({ ok: false, error: 'No AWBs to fetch' }, { status: 400 });
-    const results = await trackShipmentsBulk(records.map(r => ({
+    const fetchable = records.filter(r => !/blue\s*dart/i.test(String(r.vendor || '')));
+    const results = await trackShipmentsBulk(fetchable.map(r => ({
       awb: r.awb, vendor: r.vendor || '', partnerHint: r.vendor || '',
       serviceType: r.serviceType || 'C2C',
     })));
@@ -42,10 +43,10 @@ export async function POST(req) {
     const rows = records.map(r => {
       const s = results.get(String(r.awb).toUpperCase().replace(/[\s-]/g, ''));
       const row = { ...r, clientName: r.clientName || r.client || '',
-        status: s?.found ? s.status : '', location: s?.location || '',
+        status: /blue\s*dart/i.test(String(r.vendor || '')) ? 'Blue Dart not fetched in bulk check' : (s?.found ? s.status : ''), location: s?.location || '',
         lastScanAt: s?.scanTime || '', expectedDate: s?.expectedDate ? String(s.expectedDate).slice(0, 10) : (r.expectedDate || ''),
         trackingCourier: s?.courierPartner || '', trackingAccount: s?.accountLabel || '',
-        trackingOutcome: s?.demo ? 'demo' : (s?.found ? 'found' : (s?.outcome || 'error')),
+        trackingOutcome: /blue\s*dart/i.test(String(r.vendor || '')) ? 'skipped_bluedart' : (s?.demo ? 'demo' : (s?.found ? 'found' : (s?.outcome || 'error'))),
         trackingNote: s?.note || '', lastCheckedAt: nowIso };
       row.stage = s?.found && s.stage ? s.stage : deriveStage(row);
       if (row.stage !== 'Delayed' && s?.found && s.stage) row.stage = s.stage;

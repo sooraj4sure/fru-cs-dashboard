@@ -210,7 +210,7 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     <div className="card">
       <div className="card-head"><h2>Bulk status check — separate, no tickets</h2></div>
       <p className="small">Admin/Manager only. Upload Excel or paste rows with AWB, client and vendor.
-        Live status is fetched for all AWBs. Nothing is saved to AWB Master and <b>no tickets are created</b>.
+        Live status is fetched for all AWBs: Delhivery C2C/B2B/LR, Xpressbees regular/B2B, and DTDC mixed in one file. Blue Dart is skipped here. Nothing is saved to AWB Master and <b>no tickets are created</b>.
         Then download all at once, or select one client and download only that client.</p>
       <label>Excel file<input type="file" accept=".xlsx" disabled={busy} onChange={onBulkFile} /></label>
       <label>Or paste rows (with header row)
