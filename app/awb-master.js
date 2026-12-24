@@ -248,7 +248,7 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
             <tr key={r.awb}><td><b>{r.awb}</b></td><td>{r.clientName || r.client || '-'}</td>
               <td>{r.trackingCourier || r.vendor || '-'}</td>
               <td><span className={stageClass(r.stage)}>{r.stage}</span></td>
-              <td>{r.status || r.trackingOutcome}</td><td>{r.location || '-'}</td>
+              <td>{/^pending$/i.test(r.status || '') ? 'On the Way (Pending)' : (r.status || r.trackingOutcome)}</td><td>{r.location || '-'}</td>
               <td>{fmtDate(r.expectedDate)}</td></tr>))}</tbody></table></div>
       </>)}
     </div>
