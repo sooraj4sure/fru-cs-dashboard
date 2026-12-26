@@ -226,6 +226,9 @@ export default function Page() {
   const visible = tickets.filter(t => {
     if (filter==='Trash') { if(!t.deletedAt) return false; }
     else if (t.deletedAt || t.ignoredAt) return false;
+    else if (filter==='Main Support Queue' && (t.queueSection || 'main') !== 'main') return false;
+    else if (filter==='Multi-AWB Queue' && t.queueSection !== 'multi-awb') return false;
+    else if (filter==='No-AWB Queue' && t.queueSection !== 'no-awb') return false;
     else if (filter==='My Tasks' && t.assigneeId!==user?.id) return false;
     else if (filter==='Unassigned' && t.assigneeId) return false;
     else if (filter==='Waiting' && t.status!=='Waiting') return false;
@@ -484,7 +487,7 @@ export default function Page() {
         <div className="layout">
           <div className="card">
             <h2>Support queue <span className="small">({visible.length})</span></h2>
-            <div>{['All','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent / Closed',...(isAdminMgr?['Trash']:[])].map(f=>(
+            <div>{['All','Main Support Queue','Multi-AWB Queue','No-AWB Queue','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent / Closed',...(isAdminMgr?['Trash']:[])].map(f=>(
               <button key={f} className={'chip'+(filter===f?' active':'')} onClick={()=>setFilter(f)}>{f}</button>))}</div>
             <div className="queue-list">
             {visible.length===0 && <p className="small">No tickets in this filter.</p>}
