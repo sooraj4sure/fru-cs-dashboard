@@ -13,7 +13,20 @@ export async function POST(req) {
   if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || ticket.ignoredAt) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   let mode = 'manual';
   let outgoingMessageId = '';
-  if (ticket.channel === 'WhatsApp' && process.env.CHATOMATIC_SEND_WEBHOOK) {
+  if (ticket.channel === 'WhatsApp' && process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) {
+    try {
+      const to = String(ticket.phone || '').replace(/\D/g, '');
+      const res = await fetch(`https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.WHATSAPP_ACCESS_TOKEN },
+        body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to,
+          type: 'text', text: { preview_url: false, body: message } }) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error?.message || ('Meta WhatsApp ' + res.status));
+      mode = 'meta-whatsapp-sent';
+      outgoingMessageId = String(data?.messages?.[0]?.id || '');
+    } catch (e) { return NextResponse.json({ ok: false, error: 'WhatsApp direct send failed: ' + e.message }, { status: 502 }); }
+  } else if (ticket.channel === 'WhatsApp' && process.env.CHATOMATIC_SEND_WEBHOOK) {
     try {
       const res = await fetch(process.env.CHATOMATIC_SEND_WEBHOOK, { method: 'POST',
         headers: { 'content-type': 'application/json', ...(process.env.CHATOMATIC_SEND_SECRET ? { 'x-webhook-secret': process.env.CHATOMATIC_SEND_SECRET } : {}) },
@@ -39,7 +52,7 @@ export async function POST(req) {
   const now = new Date().toISOString();
   const isAskAwb = kind === 'ask_awb';
   const updated = await update('tickets', id, { status: isAskAwb ? ticket.status : 'Sent', sentMessage: message, updatedAt: now,
-    ...(mode === 'chatomatic-whatsapp-sent' ? { deliveryStatus: 'sent', deliveryStatusAt: now, deliveryError: '',
+    ...(['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(mode) ? { deliveryStatus: 'sent', deliveryStatusAt: now, deliveryError: '',
       ...(outgoingMessageId ? { outgoingMessageId } : {}) } : {}),
     history: [...(ticket.history||[]), { at: now, actor: user.email, action: isAskAwb ? 'ask-awb-sent' : 'reply-sent', details: mode + ': ' + String(message).slice(0,120) }] });
   await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id, mode);
