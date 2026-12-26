@@ -198,6 +198,8 @@ export default function Page() {
     unassigned: tickets.filter(t=>!t.deletedAt && !t.assigneeId && !['Closed','Sent'].includes(t.status)).length,
     mine: user ? tickets.filter(t=>!t.deletedAt && t.assigneeId===user.id && !['Closed','Sent'].includes(t.status)).length : 0,
     done: tickets.filter(t=>!t.deletedAt && ['Sent','Closed'].includes(t.status)).length,
+    multiAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='multi-awb' && !['Closed','Sent'].includes(t.status)).length,
+    noAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='no-awb' && !['Closed','Sent'].includes(t.status)).length,
   }), [tickets, user]);
 
 
@@ -406,9 +408,9 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Support Queue','▦',counts.open],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
-  const tabTitle = { queue:'Support Queue', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
-  const goTab = (k) => { setTab(k); setSideOpen(false); };
+  const tabs = [['queue','Main Support Queue','▦',counts.open],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const goTab = (k) => { setTab(k === 'multi' || k === 'noawb' ? 'queue' : k); setFilter(k === 'multi' ? 'Multi-AWB Queue' : k === 'noawb' ? 'No-AWB Queue' : k === 'queue' ? 'Main Support Queue' : filter); setSideOpen(false); };
 
   return (
     <div className={'shell'+(sideCollapsed?' collapsed':'')}>
