@@ -308,7 +308,7 @@ export default function Page() {
       const d = await r.json();
       if (!d.ok) { setNotice(d.error); return; }
       setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-      if (d.mode==='chatomatic-whatsapp-sent') setNotice('WhatsApp message sent directly to customer from dashboard.');
+      if (['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(d.mode)) setNotice('WhatsApp message sent directly to customer from dashboard.');
       else if (d.mode==='n8n-email-sent') setNotice('Email reply sent through n8n.');
       else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
         setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
@@ -339,7 +339,7 @@ export default function Page() {
     const d = await r.json();
     if (!d.ok) { setNotice(d.error); return; }
     setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-    setNotice(d.mode==='chatomatic-whatsapp-sent' ? 'Ask-AWB WhatsApp message sent directly to customer.' : 'Ask-AWB message recorded in manual mode.');
+    setNotice(['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(d.mode) ? 'Ask-AWB WhatsApp message sent directly to customer.' : 'Ask-AWB message recorded in manual mode.');
   }
   async function refreshTracking(t) {
     setBusy(true);
