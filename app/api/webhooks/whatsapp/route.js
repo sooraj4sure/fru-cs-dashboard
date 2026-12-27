@@ -32,6 +32,7 @@ function signatureOk(req, raw) {
 export async function POST(req) {
   const raw = await req.text().catch(() => '');
   if (!signatureOk(req, raw)) {
+    await logWebhookAttempt({ at: new Date().toISOString(), body: { signature: 'bad' }, result: { ok: false, action: 'bad_signature' } });
     return NextResponse.json({ ok: false, error: 'Bad signature' }, { status: 401 });
   }
   let body = {};
@@ -42,7 +43,8 @@ export async function POST(req) {
     return NextResponse.json(result, { status: 200 });
   }
   const statusResult = await handleDeliveryStatuses(body);
-  const result = statusResult || await handleIncoming(body, 'WhatsApp');
+  const hasMessages = (body?.entry || []).some(e => (e?.changes || []).some(c => c?.value?.messages?.length));
+  const result = hasMessages ? await handleIncoming(body, 'WhatsApp') : (statusResult || await handleIncoming(body, 'WhatsApp'));
   await logWebhookAttempt({ at: new Date().toISOString(), body, result });
   return NextResponse.json(result, { status: 200 });
 }
