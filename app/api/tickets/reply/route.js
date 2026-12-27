@@ -12,6 +12,9 @@ export async function POST(req) {
   const ticket = await get('tickets', id);
   if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || ticket.ignoredAt) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   let mode = 'manual';
+  if (ticket.channel === 'WhatsApp' && !(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID)) {
+    return NextResponse.json({ ok: false, error: 'Meta WhatsApp sending env missing in production: WHATSAPP_ACCESS_TOKEN and/or WHATSAPP_PHONE_NUMBER_ID. Add both in Vercel Production env and redeploy.' }, { status: 503 });
+  }
   let outgoingMessageId = '';
   if (ticket.channel === 'WhatsApp' && process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) {
     try {
