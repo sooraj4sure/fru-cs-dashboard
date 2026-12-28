@@ -313,7 +313,7 @@ export default function Page() {
       if (!d.ok) { setNotice(d.error); return; }
       setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
       if (['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(d.mode)) setNotice('WhatsApp message sent directly to customer from dashboard.');
-      else if (d.mode==='n8n-email-sent') setNotice('Email reply sent through n8n.');
+      else if (['n8n-email-sent','zoho-smtp-sent'].includes(d.mode)) setNotice('Email reply sent directly to customer.');
       else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
         setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
       else { window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
@@ -329,7 +329,7 @@ export default function Page() {
       const d = await r.json();
       if (!d.ok) { setNotice(d.error); return; }
       setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-      if (d.mode==='n8n-email-sent') setNotice('Ask-AWB email sent to customer through n8n.');
+      if (['n8n-email-sent','zoho-smtp-sent'].includes(d.mode)) setNotice('Ask-AWB email sent directly to customer.');
       else { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support'))+'&body='+encodeURIComponent(ASK_AWB),'_blank');
         setNotice('Ask-AWB email opened prefilled. Press send in mail app.'); }
       return;
