@@ -4,6 +4,7 @@ import { currentUser } from '@/lib/auth';
 import { get, update, addAudit } from '@/lib/db';
 import { canSeeTicket } from '@/lib/tickets';
 import { ticketVisible } from '@/lib/features';
+import { sendMail, smtpConfigured } from '@/lib/mailer';
 export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
@@ -42,7 +43,14 @@ export async function POST(req) {
         data?.wamid || data?.id || data?.data?.messages?.[0]?.id || data?.data?.id || '');
     } catch (e) { return NextResponse.json({ ok: false, error: 'WhatsApp direct send failed: ' + e.message }, { status: 502 }); }
   }
-  if (ticket.channel === 'Email' && process.env.N8N_EMAIL_SEND_WEBHOOK) {
+  if (ticket.channel === 'Email' && smtpConfigured()) {
+    try {
+      await sendMail({ to: ticket.email,
+        subject: 'Re: ' + (String(ticket.subject || '').replace(/^(\s*subject\s*:\s*)+/i, '').trim() || 'FR U Logistics support ' + ticket.awb),
+        text: message });
+      mode = 'zoho-smtp-sent';
+    } catch (e) { return NextResponse.json({ ok: false, error: 'Email send failed: ' + e.message }, { status: 502 }); }
+  } else if (ticket.channel === 'Email' && process.env.N8N_EMAIL_SEND_WEBHOOK) {
     try {
       const res = await fetch(process.env.N8N_EMAIL_SEND_WEBHOOK, { method: 'POST',
         headers: { 'content-type': 'application/json', ...(process.env.EMAIL_WEBHOOK_SECRET ? { 'x-webhook-secret': process.env.EMAIL_WEBHOOK_SECRET } : {}) },
