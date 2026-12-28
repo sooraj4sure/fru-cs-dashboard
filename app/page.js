@@ -346,13 +346,26 @@ export default function Page() {
     setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
     setNotice(['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(d.mode) ? 'Ask-AWB WhatsApp message sent directly to customer.' : 'Ask-AWB message recorded in manual mode.');
   }
+  function downloadStatusCsv(t) {
+    const ships = (t.shipments && t.shipments.length ? t.shipments : (t.shipment ? [{ awb: t.awb, ...t.shipment }] : []));
+    if (!ships.length) { setNotice('Refresh shipment status first, then download CSV.'); return; }
+    const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const rows = [['AWB','Courier','Account','Status','Location','Last Scan','Expected Delivery','Note'],
+      ...ships.map(x => [x.awb || '', x.courierPartner || x.partner || '', x.accountLabel || '', x.status || '', x.location || '',
+        x.scanTime ? new Date(x.scanTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '',
+        x.expectedDate ? new Date(x.expectedDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '', x.note || ''])];
+    const blob = new Blob([rows.map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'shipment-status-' + (t.id || 'ticket') + '.csv'; a.click(); URL.revokeObjectURL(a.href);
+  }
   async function refreshTracking(t) {
     setBusy(true);
     const r = await fetch('/api/tickets/track', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id}) });
     const d = await r.json(); setBusy(false);
     if (!d.ok) { setNotice(d.error); return; }
     setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-    setNotice('Shipment status: ' + d.shipment.status + (d.shipment.demo ? ' (demo - no courier API configured)' : d.shipment.accountLabel ? ' (live via ' + d.shipment.accountLabel + ')' : ''));
+    const ships = d.shipments && d.shipments.length ? d.shipments : [d.shipment];
+    setNotice(ships.length > 1 ? `Status refreshed for all ${ships.length} AWBs.` : 'Shipment status: ' + d.shipment.status + (d.shipment.demo ? ' (demo - no courier API configured)' : d.shipment.accountLabel ? ' (live via ' + d.shipment.accountLabel + ')' : ''));
   }
   async function bulkTransfer() {
     const r = await fetch('/api/tickets/transfer', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(transfer) });
@@ -572,14 +585,19 @@ export default function Page() {
               </>}
               {selected.messages?.length>1 && <><b>Full chat</b>{selected.messages.map((m,i)=><div className="msg" key={i}>{m.text}</div>)}</>}
 
-              <hr/><b>Shipment status</b>
-              {selected.shipment ? <div className="summary">
+              <hr/><b>Shipment status{(selected.awbs?.length>1) ? ' — all ' + selected.awbs.length + ' AWBs' : ''}</b>
+              {(selected.shipments?.length>1) ? <div className="summary" style={{overflowX:'auto'}}>
+                <table className="mis-table"><thead><tr><th>AWB</th><th>Courier</th><th>Status</th><th>Location</th><th>Last scan</th><th>Expected delivery</th></tr></thead>
+                <tbody>{selected.shipments.map((x,i)=><tr key={i}><td><b>{x.awb}</b></td><td>{x.courierPartner||x.partner||'-'}{x.accountLabel?' ('+x.accountLabel+')':''}</td><td>{x.status||'-'}</td><td>{x.location||'-'}</td><td>{x.scanTime?fmtDateTime(x.scanTime):'-'}</td><td>{x.expectedDate?fmtDate(x.expectedDate):'-'}</td></tr>)}</tbody></table>
+                </div>
+              : selected.shipment ? <div className="summary">
                 <b>{selected.shipment.status}</b>{selected.shipment.location?' · '+selected.shipment.location:''}
                 <ShipmentTimeline shipment={selected.shipment} />
                 <span className="small">{selected.shipment.accountLabel ? 'Via ' + selected.shipment.accountLabel + ' · ' : ''}{selected.shipment.instruction||''} {selected.shipment.scanTime?'· Scan: '+fmtDateTime(selected.shipment.scanTime):''}
                 {selected.shipment.expectedDate?' · Expected delivery: '+fmtDate(selected.shipment.expectedDate):''}<br/>{selected.shipment.note}</span></div>
               : <p className="small">Not fetched yet. Refresh tries courier accounts by AWB pattern (36 Delhivery first, 15 Xpressbees first, D1/X1 DTDC first, 9-digit Delhivery B2B LR, Xpressbees B2B by vendor/type or 11/15-digit length — never 91/95 prefix) with automatic fallback.</p>}
               <button className="btn" disabled={busy} onClick={()=>refreshTracking(selected)}>Refresh shipment status</button>
+              {(selected.shipments?.length || selected.shipment) ? <button className="btn" style={{marginLeft:8}} onClick={()=>downloadStatusCsv(selected)}>Download status CSV</button> : null}
 
               {selected.status==='Waiting for AWB' && <><hr/>
                 <p className="small">AWB not given. Ask customer, or add AWB manually:</p>

@@ -335,3 +335,7 @@ tbody tr:hover{background:#f2f6fa}
 .ticket.whatsapp{background:linear-gradient(90deg,#dcf2e3,#f2fbf5);border-left:5px solid #2e9e5b}
 .ticket.whatsapp.sel{outline:2px solid #2e9e5b;background:linear-gradient(90deg,#cdeed9,#eefaf2)}
 .card.detail.whatsapp-detail{background:linear-gradient(180deg,#eefaf2,#fff 220px);border-top:4px solid #2e9e5b}
+
+.mis-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.mis-table th,.mis-table td{padding:7px 9px;border-bottom:1px solid rgba(148,163,184,.25);text-align:left;white-space:nowrap}
+.mis-table th{text-transform:uppercase;letter-spacing:.06em;font-size:10.5px;color:#64748b}
