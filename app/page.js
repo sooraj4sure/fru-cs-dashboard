@@ -200,6 +200,7 @@ export default function Page() {
     done: tickets.filter(t=>!t.deletedAt && ['Sent','Closed'].includes(t.status)).length,
     sent: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.status==='Sent').length,
     closed: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.status==='Closed').length,
+    main: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && (t.queueSection || 'main')==='main' && !['Closed','Sent'].includes(t.status)).length,
     multiAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='multi-awb' && !['Closed','Sent'].includes(t.status)).length,
     noAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='no-awb' && !['Closed','Sent'].includes(t.status)).length,
   }), [tickets, user]);
@@ -412,7 +413,7 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Main Support Queue','▦',counts.open],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabs = [['queue','Main Support Queue','▦',counts.main],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
   const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', sent:'Sent Tickets', closed:'Closed Tickets', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
   const goTab = (k) => { setTab(['multi','noawb','sent','closed'].includes(k) ? 'queue' : k); setFilter(k === 'multi' ? 'Multi-AWB Queue' : k === 'noawb' ? 'No-AWB Queue' : k === 'sent' ? 'Sent Tickets' : k === 'closed' ? 'Closed Tickets' : k === 'queue' ? 'Main Support Queue' : filter); setSideOpen(false); };
 
@@ -424,7 +425,7 @@ export default function Page() {
           <div><h1>FR U Logistics</h1><div className="sub">Ops Dashboard · {storage}</div></div></div>
         <div className="nav-label">Workspace</div>
         {tabs.map(([k,label,icon,count])=>(
-          <button key={k} className={'nav-item'+(tab===k?' active':'')} onClick={()=>goTab(k)} title={label}>
+          <button key={k} className={'nav-item'+(((k==='queue'&&tab==='queue'&&filter==='Main Support Queue')||(k==='multi'&&filter==='Multi-AWB Queue')||(k==='noawb'&&filter==='No-AWB Queue')||(k==='sent'&&filter==='Sent Tickets')||(k==='closed'&&filter==='Closed Tickets')||(!['queue','multi','noawb','sent','closed'].includes(k)&&tab===k))?' active':'')} onClick={()=>goTab(k)} title={label}>
             <span className="nav-icon">{icon}</span><span className="nav-text">{label}</span>
             {count!=null && <span className="nav-count">{count}</span>}</button>))}
         <div className="side-foot">
