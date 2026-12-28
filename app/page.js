@@ -494,7 +494,7 @@ export default function Page() {
             <div className="queue-list">
             {visible.length===0 && <p className="small">No tickets in this filter.</p>}
             {visible.map(t=>(
-              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')+((t.proactive||t.source==='AWB Watch')?' proactive':'')} onClick={()=>setSelectedId(t.id)}>
+              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')+((t.proactive||t.source==='AWB Watch')?' proactive':t.channel==='WhatsApp'?' whatsapp':'')} onClick={()=>setSelectedId(t.id)}>
                 <span className="avatar">{initials(t.client)}</span>
                 <span className="ticket-main"><b>{t.client}</b> · {t.awb} <span className="small">{timeAgo(t.createdAt)}</span><br/>
                 {(t.proactive||t.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH</span>}
@@ -512,7 +512,7 @@ export default function Page() {
           </div>
 
           {selected && (
-            <div className={'card detail'+((selected.proactive||selected.source==='AWB Watch')?' proactive-detail':'')} key={selected.id}>
+            <div className={'card detail'+((selected.proactive||selected.source==='AWB Watch')?' proactive-detail':selected.channel==='WhatsApp'?' whatsapp-detail':'')} key={selected.id}>
               <div className="detail-head"><span className="avatar big">{initials(selected.client)}</span>
                 <div><h2>{selected.client} — {selected.awb}</h2><div className="small">{windowLeft(selected.replyWindowExpiresAt)} · Open {ageHours(selected.createdAt)}h</div></div></div>
               <div className="steps">{['Received','AI summary','Support reply','Sent'].map((label,i)=>(
