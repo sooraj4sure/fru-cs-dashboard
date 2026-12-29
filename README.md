@@ -510,3 +510,28 @@ fields mapped to stages). Verify after env changes: AWB Master → **Test
 courier APIs** with `91697698278` and `953668860200261`; if it fails,
 screenshot the per-attempt Global Tracking responses (sanitized, secrets
 redacted) and ask Xpressbees which header the Global API expects.
+
+## WhatsApp auto greeting / AWB gate (default OFF)
+
+Admin tab → **WhatsApp auto greeting / AWB gate** (admin/manager toggle,
+persisted as `settings.main.whatsappAutoAck.enabled`, default OFF; also
+requires `WHATSAPP_ENABLED=true`). When OFF, WhatsApp behaviour is exactly
+as before. When ON, WhatsApp only:
+
+- First message of the IST day **with AWB(s)**: ticket created/merged as
+  before + auto greeting with noted AWB(s).
+- First message **without AWB**: no ticket; one auto ask-AWB reply;
+  message stored as pending context in `whatsapp_days`
+  (`phone_YYYY-MM-DD` IST). When an AWB later arrives, the ticket is
+  created with the pending messages included and a "Noted AWB" reply.
+- Later same-day **new AWB**: noted reply once per AWB per day; same AWB
+  repeated gets no auto spam. Later no-AWB messages create no ticket and
+  get no repeated auto reply (appended to the open ticket if one exists,
+  otherwise to pending context).
+- Duplicate Meta message IDs never duplicate ticket/pending/auto reply.
+  Auto-send failure still saves ticket/pending and returns webhook success;
+  failure is recorded in `whatsapp_days.autoReplies`, ticket history and
+  audit. Email queues/flow are unchanged.
+
+Tests: `node --test tests/whatsapp-auto-ack.test.mjs` (fake sender, temp
+file DB — no real WhatsApp sent).

@@ -153,6 +153,8 @@ export default function Page() {
   const [ignoredTickets, setIgnoredTickets] = useState([]);
   const [ignoreReason, setIgnoreReason] = useState('');
   const [restoreNotes, setRestoreNotes] = useState({});
+  const [whatsappAutoAck, setWhatsappAutoAck] = useState({ enabled:false });
+  const [whatsappAutoAckStats, setWhatsappAutoAckStats] = useState(null);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
@@ -165,6 +167,8 @@ export default function Page() {
       if (t.tickets) { setTickets(t.tickets); setStorage(t.storage || ''); setSelectedId(cur => t.tickets.some(x=>x.id===cur) ? cur : (t.tickets.find(x=>!x.deletedAt)?.id || '')); }
       if (u.users) setUsers(u.users);
       if (s.categoryOwners) setOwners(s.categoryOwners);
+      if (s.whatsappAutoAck) setWhatsappAutoAck(s.whatsappAutoAck);
+      if (s.whatsappAutoAckStats) setWhatsappAutoAckStats(s.whatsappAutoAckStats);
       if (isAdminMgr) {
         const [rRes, aRes, wRes, skRes, igRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit'), fetch('/api/awb-master'), fetch('/api/admin/skipped-mails'), fetch('/api/admin/ignored-tickets')]);
         const r = await rRes.json(), a = await aRes.json(), w = await wRes.json().catch(()=>({})), sk = await skRes.json().catch(()=>({})), ig = await igRes.json().catch(()=>({}));
@@ -376,6 +380,15 @@ export default function Page() {
   async function saveOwners() {
     const r = await fetch('/api/settings', { method:'PATCH', headers:{'content-type':'application/json'}, body:JSON.stringify({categoryOwners:owners}) });
     const d = await r.json(); setNotice(d.ok ? 'Category owners saved. New tickets will auto-assign by this mapping.' : d.error);
+  }
+  async function saveWhatsappAutoAck(enabled) {
+    setBusy(true);
+    const r = await fetch('/api/settings', { method:'PATCH', headers:{'content-type':'application/json'},
+      body:JSON.stringify({ whatsappAutoAck:{ enabled } }) });
+    const d = await r.json(); setBusy(false);
+    if (d.ok) { setWhatsappAutoAck(d.whatsappAutoAck); setWhatsappAutoAckStats(d.whatsappAutoAckStats);
+      setNotice(enabled ? 'WhatsApp auto greeting / AWB gate enabled.' : 'WhatsApp auto greeting / AWB gate disabled. Old WhatsApp flow restored.'); }
+    else setNotice(d.error || 'Setting save failed');
   }
   async function addUser() {
     const r = await fetch('/api/users', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(newUser) });
@@ -652,6 +665,13 @@ export default function Page() {
         <div className="kpis">
           {[['Total tickets',reports?.totals.tickets],['Open',reports?.totals.open],['Unassigned',reports?.totals.unassigned],['Waiting AWB',reports?.totals.waitingAwb],['High priority',reports?.totals.high],['Closed',reports?.totals.closed],['Ignored',reports?.totals.ignored]].map(([l,n],i)=>(
             <div className="kpi" key={l} style={{animationDelay:(i*60)+'ms'}}><div><div className="n">{n==null?'-':<CountUp value={n} />}</div><div className="l">{l}</div></div></div>))}
+        </div>
+        <div className="card"><h2>WhatsApp auto greeting / AWB gate</h2>
+          <p className="small">When ON: first WhatsApp message of the day with AWB gets greeting + noted AWB and ticket is created. First message without AWB gets ask-AWB reply and <b>no ticket</b>. Later new AWB gets one noted reply per AWB per day. Email flow does not change.</p>
+          <label className="small"><input type="checkbox" checked={Boolean(whatsappAutoAck.enabled)} disabled={busy}
+            onChange={e=>saveWhatsappAutoAck(e.target.checked)} /> Enabled</label>
+          <p className="small">Today: {whatsappAutoAckStats ? `${whatsappAutoAckStats.customersToday} customers · ${whatsappAutoAckStats.greetingsToday} greetings · ${whatsappAutoAckStats.askAwbToday} ask-AWB · ${whatsappAutoAckStats.notedAwbsToday} noted AWBs · ${whatsappAutoAckStats.pendingToday} pending no-AWB` : 'loading...'}
+          {whatsappAutoAckStats?.lastAutoAt ? ` · Last auto reply ${new Date(whatsappAutoAckStats.lastAutoAt).toLocaleString()} (${whatsappAutoAckStats.lastAutoKind} ${whatsappAutoAckStats.lastAutoStatus})` : ''}</p>
         </div>
         <div className="card"><h2>Evening admin summary email</h2>
           <p className="small">Daily 7:00 PM IST by Vercel Cron via n8n: pickups requested/arranged/completed, complicated cases, open by category, completed and pending by user.</p>
