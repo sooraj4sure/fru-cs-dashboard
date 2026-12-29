@@ -7,6 +7,139 @@ const fmtDT = (v) => { if (!v) return '-'; const d = new Date(v); return isNaN(d
 const money = (v) => v == null || v === '' ? '-' : '₹' + Number(v).toLocaleString('en-IN');
 const stageClass = (s) => 'badge stage-' + String(s || 'Unknown').toLowerCase().replace(/[^a-z]+/g, '-');
 
+const normName = (s) => String(s ?? '').toLowerCase().replace(/&/g, ' and ')
+  .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+
+// Evening 5 PM mails: client MIS + courier chasing. Live is OFF by
+// default; test mails go only to the test email. Contacts are never
+// guessed - rows without a saved contact are skipped and reported.
+function EveningMailsCard({ setNotice }) {
+  const [em, setEm] = useState(null); // {settings, preview, runs, smtpConfigured}
+  const [settings, setSettings] = useState(null);
+  const [busyEm, setBusyEm] = useState(false);
+  const [emResult, setEmResult] = useState(null);
+
+  async function loadEm() {
+    const r = await fetch('/api/awb-master/evening-mails');
+    const d = await r.json();
+    if (d.ok) { setEm(d); setSettings(d.settings); }
+    else setNotice(d.error || 'Evening mails load failed');
+  }
+  useEffect(() => { loadEm(); }, []);
+
+  async function emCall(action, extra = {}) {
+    setBusyEm(true);
+    try {
+      const r = await fetch('/api/awb-master/evening-mails', { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action, settings, ...extra }) });
+      const d = await r.json();
+      if (d.settings) setSettings(d.settings);
+      if (d.preview) setEm(cur => ({ ...cur, preview: d.preview }));
+      if (d.runs) setEm(cur => ({ ...cur, runs: d.runs }));
+      if (action === 'save') setNotice(d.ok ? 'Evening mail contacts saved.' : (d.error || 'Save failed'));
+      if (action === 'preview') setNotice(d.ok ? 'Evening mail preview refreshed. Nothing sent.' : (d.error || 'Preview failed'));
+      if (d.result) {
+        setEmResult(d.result);
+        const x = d.result;
+        setNotice(x.blocked ? x.reason
+          : `${action === 'test' ? 'Test' : 'Live'} evening mails: ${x.sent.length} sent, ${x.failed.length} failed, ${x.skipped.length} skipped (no/disabled contact), ${x.duplicates.length} already sent today.`);
+      } else if (!d.ok && action !== 'save' && action !== 'preview') setNotice(d.error || 'Evening mails failed');
+      return d;
+    } catch (e) { setNotice('Evening mails failed: ' + e.message); }
+    setBusyEm(false);
+  }
+  const runEm = async (action, extra) => { const d = await emCall(action, extra); setBusyEm(false); return d; };
+
+  if (!em || !settings) return <div className="card"><h2>Evening Mails — 5 PM client MIS + courier chasing</h2>
+    <p className="small">Loading evening mail settings...</p></div>;
+  const preview = em.preview;
+  const contactOf = (kind, group) => {
+    const contacts = kind === 'client' ? settings.clientContacts : settings.courierContacts;
+    return contacts[group.key] || (group.partner ? contacts[normName(group.partner)] : null) || null;
+  };
+  const setContact = (kind, group, patch) => {
+    const field = kind === 'client' ? 'clientContacts' : 'courierContacts';
+    const cur = contactOf(kind, group) || { name: group.name, email: group.email || '', enabled: true };
+    setSettings(s => ({ ...s, [field]: { ...s[field],
+      [group.key]: { ...cur, name: group.name, ...patch } } }));
+  };
+  const contactTable = (kind, groups, countLabel) => (
+    <div className="table-wrap awb-table"><table>
+      <thead><tr><th>{kind === 'client' ? 'Client' : 'Courier partner / account'}</th><th>{countLabel}</th>
+        <th>Email(s) — comma separated</th><th>On</th></tr></thead>
+      <tbody>{groups.map(g => {
+        const c = contactOf(kind, g);
+        const email = c ? c.email : (g.email || '');
+        return (<tr key={g.key}>
+          <td><b>{g.name}</b>{!email && <><br /><span className="badge high">no contact — will skip</span></>}
+            {g.emailSource && <><br /><span className="small">{g.emailSource}</span></>}</td>
+          <td>{g.awbCount}</td>
+          <td><input value={email} placeholder={kind === 'client' ? 'client@company.com' : 'support@courier.com'}
+            onChange={e => setContact(kind, g, { email: e.target.value })} style={{ minWidth: 220 }} /></td>
+          <td><input type="checkbox" checked={c ? c.enabled : true}
+            onChange={e => setContact(kind, g, { enabled: e.target.checked })} /></td>
+        </tr>);
+      })}</tbody></table></div>
+  );
+  const lastRun = em.runs?.[0];
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Evening Mails — 5 PM client MIS + courier chasing</h2>
+        <span className={'badge ' + (settings.enabled ? 'done' : 'high')}>
+          {settings.enabled ? 'LIVE ON (5 PM auto)' : 'OFF — test first'}</span></div>
+      <p className="small">Every evening 5:00 PM IST: each <b>client</b> gets one HTML MIS mail with all their active AWB
+        statuses (+ delivered today); each <b>courier partner</b> gets one chasing mail listing only delayed / stuck /
+        NDR / RTO / exception AWBs, asking reason + resolution. Trigger: local n8n Workflow 07
+        (<code>07-fru-evening-mails-5pm.json</code>) calls the dashboard — set its <code>x-cron-secret</code> header to
+        the dashboard <code>CRON_SECRET</code> value. Contacts are never guessed; missing contacts are skipped.
+        {!em.smtpConfigured && <b> ⚠ Zoho SMTP not configured (SMTP_PASS missing) — no mail can send yet.</b>}</p>
+      <div className="row awb-filters">
+        <label>Test email (test mails go only here)
+          <input value={settings.testEmail} placeholder="you@frulogistics.com"
+            onChange={e => setSettings(s => ({ ...s, testEmail: e.target.value }))} /></label>
+        <label>CC on live mails (optional)
+          <input value={settings.cc} placeholder="ops@frulogistics.com"
+            onChange={e => setSettings(s => ({ ...s, cc: e.target.value }))} /></label>
+        <label>Auto-send daily 5 PM
+          <input type="checkbox" checked={settings.enabled}
+            onChange={e => setSettings(s => ({ ...s, enabled: e.target.checked }))} /> Enabled</label>
+      </div>
+      <h3>Client contacts ({preview.totals.clientMails} clients · {preview.totals.clientAwbs} AWBs today)</h3>
+      {preview.clientGroups.length ? contactTable('client', preview.clientGroups, 'AWBs in MIS')
+        : <p className="small">No active client AWBs right now.</p>}
+      <h3>Courier contacts ({preview.totals.courierMails} partners · {preview.totals.courierAwbs} anomaly AWBs today)</h3>
+      {preview.courierGroups.length ? contactTable('courier', preview.courierGroups, 'Anomaly AWBs')
+        : <p className="small">No anomaly AWBs right now — no chasing mail needed.</p>}
+      {preview.warnings.length > 0 && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Preview warnings:</b>
+        <ul className="awb-errors">{preview.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        {preview.missingClients.length > 0 && <span className="small">Missing client contacts: {preview.missingClients.join(', ')}<br /></span>}
+        {preview.missingCouriers.length > 0 && <span className="small">Missing courier contacts: {preview.missingCouriers.join(', ')}</span>}
+      </div>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="btn primary" disabled={busyEm} onClick={() => runEm('save')}>Save contacts</button>
+        <button className="btn" disabled={busyEm} onClick={() => runEm('preview')}>Preview (no send)</button>
+        <button className="btn" disabled={busyEm || !settings.testEmail.trim()}
+          onClick={() => runEm('test')}>Send test mails to test email</button>
+        <button className="btn danger" disabled={busyEm}
+          onClick={() => { if (window.confirm('Send LIVE evening mails now to saved client + courier contacts? Missing contacts will be skipped. Same-day duplicates are blocked.')) runEm('send-live'); }}>
+          Send live now</button>
+      </div>
+      {emResult && <div className="summary" style={{ marginTop: 10 }}>
+        <b>Last {emResult.mode} run ({emResult.dateIst}):</b> {emResult.sent.length} sent · {emResult.failed.length} failed ·
+        {' '}{emResult.skipped.length} skipped · {emResult.duplicates.length} duplicates blocked
+        {emResult.sent.length > 0 && <><br /><span className="small">Sent: {emResult.sent.map(s => `${s.name} → ${s.recipient} (${s.awbCount} AWBs)`).join('; ')}</span></>}
+        {emResult.skipped.length > 0 && <><br /><span className="small">Skipped: {emResult.skipped.map(s => `${s.name} (${s.reason})`).join('; ')}</span></>}
+        {emResult.failed.length > 0 && <><br /><span className="small">Failed: {emResult.failed.map(s => `${s.name}: ${s.error}`).join('; ')}</span></>}
+      </div>}
+      {lastRun && <p className="small">Last recorded mail: {fmtDT(lastRun.at)} · {lastRun.mode} {lastRun.type} ·
+        {' '}{lastRun.groupName} → {lastRun.recipient} · {lastRun.awbCount} AWBs · {lastRun.status}
+        {lastRun.error ? ' · ' + lastRun.error : ''}</p>}
+    </div>
+  );
+}
+
 export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -297,6 +430,8 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
       </div>}
     </div>
 
+
+    <EveningMailsCard setNotice={setNotice} />
 
     <div className="card">
       <div className="card-head"><h2>Blue Dart — paste messy text</h2>

@@ -258,6 +258,33 @@ Admin tab has Preview summary + Send evening summary now buttons.
 Without the webhook env, send returns a clearly-labelled
 not-configured result with the preview.
 
+## Evening mails — 5 PM client MIS + courier chasing (AWB Master)
+Daily 17:00 IST, two HTML mail sets from AWB Master rows, sent directly
+via Zoho SMTP (SMTP_PASS etc., same as dashboard replies):
+1. **Client MIS** — one mail per client: active AWBs + delivered today
+   IST, summary counts, MIS table (AWB, Order/Ref, Courier, Destination,
+   Stage, Status, Location, Last scan, Expected delivery).
+2. **Courier chasing** — one mail per courier partner/account: only
+   delayed / stuck 48h / NDR / RTO / exception / not-found AWBs, asking
+   reason + corrective action + resolution timeline by reply.
+Safety: **OFF by default**. AWB Master > Evening Mails card (manager/
+admin): add client + courier contacts (comma-separated emails, per-
+contact on/off), set test email, Preview (missing contacts + stale
+status warnings, nothing sent), Send test mails (all redirected to the
+test email with [TEST] subject + intended recipient noted, no CC),
+then tick Enabled + Save. Contacts are never guessed; consignee email
+is never used as client email (explicit `Client_Email` import column
+is supported). Missing/disabled contacts are skipped and reported.
+Duplicate guard: one successful mail per IST date + type + group +
+recipient (`mail_runs` collection); failures can retry.
+Trigger: local n8n Workflow 07 (`07-fru-evening-mails-5pm.json`,
+timezone Asia/Kolkata, cron `0 17 * * *`) POSTs
+`/api/cron/evening-mails` with `x-cron-secret` = dashboard
+`CRON_SECRET`. No third Vercel cron (Hobby limit). The trigger sends
+live only when Enabled is ON. Manual "Send live now" in the card is an
+explicit override with confirm. Tests: `node --test
+tests/evening-mails.test.mjs` (no DB/SMTP, nothing sent).
+
 ## Design update (19 Dec 2026) — Slate Pro modern UI
 Dark slate sidebar navigation (collapsible; drawer on phone), top bar with search + live indicator,
 animated KPI count-up cards with sparklines, and animated graphs from real ticket data:
