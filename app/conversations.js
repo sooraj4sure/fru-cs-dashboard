@@ -352,7 +352,7 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
       <div className="conv-chat card">
         {!conv && <div className="conv-empty">
           <h2>Select a client</h2>
-          <p className="small">Choose a conversation from the list to read the last 30 WhatsApp messages and reply.</p>
+          <p className="small">Choose a conversation from the list to read the last 200 WhatsApp messages and reply.</p>
         </div>}
         {conv && <>
           <div className="conv-head">
