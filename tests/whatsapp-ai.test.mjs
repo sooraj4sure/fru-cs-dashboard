@@ -179,25 +179,57 @@ test('duplicate webhook ignored; Claude failure fallback still replies + usage r
   assert.ok(usage.some(u=>u.success===false && u.usedFallback));
 });
 
-test('human takeover + manual reply pause AI; resume restores', async () => {
+test('human and AI both send; only explicit pause blocks AI, resume restores', async () => {
   const phone='919333333333';
   await recordConversationMessage({ phone, name:'Takeover', direction:'in', text:'hi', messageId:'to.1',
     at:new Date(T('2026-12-30T10:20:00+05:30')).toISOString() });
   await setConversationClientTag(phone,'ABC Traders',mgr);
+
+  // Legacy timed pause from the old manual-reply behaviour is ignored.
+  await update('whatsapp_conversations', phone, {
+    aiEnabled:true, aiPausedUntil:new Date(T('2026-12-30T22:20:00+05:30')).toISOString(),
+    aiPausedBy:agent.email, aiPausedReason:'manual_reply' });
+  assert.equal((await getConversation(phone)).paused, false);
+
+  // Explicit Pause AI / Take over blocks AI, but human can still send and
+  // that manual send keeps AI paused until Resume AI is clicked.
   await setConversationAiEnabled(phone,false,agent);
   const paused = await handleIncoming(wa(phone,'AWB 36170000000101 status','ai.14','Takeover'),
     'WhatsApp', opts(T('2026-12-30T10:21:00+05:30')));
   assert.equal(paused.action, 'whatsapp_ai_paused_human_takeover');
   assert.equal(paused.aiReply, null); assert.ok(paused.ticketId);
-  await setConversationAiEnabled(phone,true,agent);
-  const manual = await sendConversationReply({ phone, message:'Agent handling this',
-    user:agent, sender, now:T('2026-12-30T10:22:00+05:30') });
-  assert.ok(manual.ticketId);
-  const conv = await getConversation(phone);
-  assert.equal(conv.paused, true);
-  const paused2 = await handleIncoming(wa(phone,'36170000000101 update','ai.15','Takeover'),
+  const humanWhilePaused = await sendConversationReply({ phone,
+    message:'Agent handling this while AI is paused', user:agent, sender,
+    now:T('2026-12-30T10:22:00+05:30') });
+  assert.ok(humanWhilePaused.ticketId);
+  assert.equal((await getConversation(phone)).paused, true);
+  const stillPaused = await handleIncoming(wa(phone,'36170000000101 update','ai.15','Takeover'),
     'WhatsApp', opts(T('2026-12-30T10:23:00+05:30')));
-  assert.equal(paused2.aiReply, null);
+  assert.equal(stillPaused.aiReply, null);
+
+  // Resume restores AI. A later manual human reply must NOT auto-pause it:
+  // the next customer message still receives a Siya AI reply.
+  await setConversationAiEnabled(phone,true,agent);
+  const manual = await sendConversationReply({ phone, message:'Agent adding an update',
+    user:agent, sender, now:T('2026-12-30T10:24:00+05:30') });
+  assert.ok(manual.ticketId);
+  let conv = await getConversation(phone);
+  assert.equal(conv.paused, false);
+  assert.equal(conv.aiEnabled, true);
+  assert.ok(conv.messages.some(m => m.source === 'agent' &&
+    m.text === 'Agent adding an update' && m.status === 'sent'));
+  const aiAfterManual = await handleIncoming(wa(phone,'36170000000101 status please','ai.15b','Takeover'),
+    'WhatsApp', opts(T('2026-12-30T10:25:00+05:30')));
+  assert.ok(aiAfterManual.aiReply?.text);
+  assert.match(aiAfterManual.aiReply.text, /In Transit/);
+  conv = await getConversation(phone);
+  assert.equal(conv.paused, false);
+  assert.ok(conv.messages.some(m => m.source === 'ai' && /In Transit/.test(m.text)));
+  const ticket = await get('tickets', aiAfterManual.ticketId);
+  assert.ok((ticket.conversationLog || ticket.messages || [])
+    .some(m => m.from === 'agent' && m.text === 'Agent adding an update'));
+  assert.ok((ticket.conversationLog || ticket.messages || [])
+    .some(m => m.from === 'siya-ai' && /In Transit/.test(m.text)));
 });
 
 test('master OFF: old gate flow, no AI reply/double greeting', async () => {

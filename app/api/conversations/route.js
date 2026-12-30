@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureSeed } from '@/lib/seed';
 import { currentUser } from '@/lib/auth';
-import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled, clearConversationHistory } from '@/lib/conversations';
+import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled, clearConversationHistory, sendConversationMedia } from '@/lib/conversations';
 
 // WhatsApp Conversations: visible to every logged-in user.
 export async function GET(req) {
@@ -20,6 +20,9 @@ export async function GET(req) {
   return NextResponse.json({ ok: true, conversations: conversations.map(c => ({
     id: c.id, phone: c.phone, name: c.name, unreadCount: c.unreadCount || 0,
     lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview,
+    lastMessageDirection: c.lastMessageDirection || '',
+    lastMessageStatus: c.lastMessageStatus || '',
+    lastMessageSource: c.lastMessageSource || '',
     lastIncomingAt: c.lastIncomingAt, awbs: c.awbs || [],
     clientTag: c.clientTag || '', suggestedTags: c.suggestedTags || [],
     aiEnabled: c.aiEnabled, aiPaused: c.paused, aiPausedUntil: c.aiPausedUntil || '',
@@ -33,8 +36,21 @@ export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
-  const body = await req.json().catch(() => ({}));
+  const contentType = req.headers.get('content-type') || '';
   try {
+    if (contentType.includes('multipart/form-data')) {
+      const form = await req.formData();
+      const file = form.get('file');
+      const result = await sendConversationMedia({
+        phone: String(form.get('phone') || ''),
+        caption: String(form.get('caption') || ''),
+        file: file && typeof file === 'object' ? file : null,
+        user,
+      });
+      return NextResponse.json({ ok: true, ...result,
+        replyWindow: conversationReplyWindow(result.conversation) });
+    }
+    const body = await req.json().catch(() => ({}));
     if (body.action === 'tag') {
       const conversation = await setConversationClientTag(body.phone, body.clientTag, user);
       return NextResponse.json({ ok: true, conversation,

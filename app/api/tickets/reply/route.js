@@ -6,7 +6,7 @@ import { canSeeTicket } from '@/lib/tickets';
 import { ticketVisible } from '@/lib/features';
 import { sendMail, smtpConfigured } from '@/lib/mailer';
 import { sendWhatsAppText } from '@/lib/whatsapp';
-import { recordConversationMessage, pauseConversationAi } from '@/lib/conversations';
+import { recordConversationMessage } from '@/lib/conversations';
 export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
@@ -70,8 +70,8 @@ export async function POST(req) {
       direction: 'out', text: message, at: now, messageId: outgoingMessageId || '',
       status: 'sent', ticketId: id, awbs: ticketAwbs, source: kind === 'ask_awb' ? 'ask_awb' : 'agent',
       countUnread: false });
-    // Human takeover: manual ticket reply pauses AI for this chat 12h.
-    try { await pauseConversationAi(ticket.phone, { user }); } catch {}
+    // Manual ticket replies do not pause Siya AI; both human and AI can
+    // send unless a user explicitly clicks Pause AI / Take over.
   } catch {}
   }
   await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id, mode);

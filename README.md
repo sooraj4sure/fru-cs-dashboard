@@ -558,11 +558,23 @@ Inside Support queue > **Trash** filter, Admin/Manager see **Clear Trash**
 Trash. Active/ignored tickets are never touched. Agents cannot clear.
 
 ## WhatsApp Conversations tab (all logged-in users)
-Sidebar > **Conversations**: WhatsApp-style client list + chat bubbles
-(muted WhatsApp colours: beige chat, white incoming, light-green outgoing).
-List rows show only avatar, name, number, one-line last-message preview,
-time and unread badge (AWBs are searchable but not listed). Search by
-name/phone/AWB/filename, auto-refresh, mobile back button.
+Sidebar > **Conversations**: Apple/iPhone WhatsApp-style client list + chat
+pane (beige patterned chat background, white incoming bubbles, light-green
+outgoing bubbles with tails, IST date separators, small timestamp/ticks in
+each bubble, blue read ticks). List rows show avatar, name, number, one-line
+last-message preview with outgoing ticks, time and unread badge (AWBs are
+searchable but not listed). Search by name/phone/AWB/filename, auto-refresh,
+mobile back button. Composer is a paperclip + **Attach** button, rounded
+message/caption pill and circular green WhatsApp send button — no camera/mic
+icons. Attach supports JPG/PNG image, MP4/3GP video, AAC/AMR/MP3/M4A/OGG
+audio and PDF/TXT/DOC/DOCX/PPT/PPTX/XLS/XLSX document, maximum **4 MB** per
+file through the dashboard. Selected file shows a preview chip with filename,
+type/size and remove ×. Typed text is the caption for image/video/document;
+for audio it sends as a separate text after the audio. Server uploads to Meta
+using existing `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` env only,
+respecting the 24-hour reply window. Outgoing media is stored with media ID,
+filename, MIME type, size and caption for chat preview/document open/download
+and ticket log; human file sending does not pause Siya AI.
 Storage `whatsapp_conversations` keyed by phone, **last 30 messages per
 client** (older auto-removed from conversation storage only; ticket history
 untouched). Records incoming (including no-AWB pending), auto
@@ -570,7 +582,12 @@ greeting/noted/ask-AWB, agent ticket replies/Ask-AWB and conversation
 replies; dedupe by Meta message ID; delivery ticks update from webhook
 statuses. Existing WhatsApp tickets + `whatsapp_days` pending/auto replies
 backfill on first load (deduped, capped 30).
-Admin/Manager see **Delete chat history** in the chat header. Confirmation
+The chat header stays compact (avatar, name, phone, message count, client
+tag, AI status and reply-window status). Client-tag editing/suggestions,
+Pause/Resume AI, linked tickets and **Delete chat history** live inside the
+small hamburger (☰) menu at the top-right of the chat. Linked tickets open
+in their Main/Multi-AWB/No-AWB/Sent/Closed queue section. Admin/Manager see
+**Delete chat history** inside that menu. Confirmation
 shows name/phone and states the client tag will remain. It clears messages,
 unread count, last-message preview and media references only; the
 conversation record, client tag/suggestions, AI pause/takeover and greeting
@@ -658,9 +675,12 @@ Safety is enforced in code, not by Claude:
   open for manual close. COD/refund/damage/lost/address change/cancel/
   angry/legal/billing/price/pickup changes escalate to team. AI answers
   only FR U shipment/support topics; outside topics get a short redirect.
-- Human takeover: Pause AI / Take over per chat in Conversations (any
-  logged-in agent). Manual reply from Conversations or ticket pauses AI
-  for that chat for 12 hours; Resume AI restores it.
+- Human + AI together: a person and Siya AI can both send in the same
+  conversation. A manual reply from Conversations or a ticket does **not**
+  pause AI. AI pauses only when a user explicitly clicks **Pause AI / Take
+  over** in the Conversations hamburger menu (any logged-in agent); human
+  sending while paused keeps it paused, and **Resume AI** re-enables it.
+  Legacy timed pauses from the old manual-reply behaviour are ignored.
 - Admin token-burn panel: client-wise, chat/phone-wise, ticket/AWB-wise,
   untagged/walk-in separate, today/7d/30d/all, top/lowest clients, CSV
   download. Estimated cost shows only if `AI_INPUT_TOKEN_PRICE_PER_1M` and

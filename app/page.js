@@ -4,7 +4,7 @@ import BookingForm from './booking-form';
 import AwbMaster from './awb-master';
 import Conversations from './conversations';
 import { classifyTicketLogEntry, filterTicketLogEntries, isOwnershipMismatchTag, ticketHasOwnershipMismatch } from '../lib/ticket-log';
-import { isProactiveTicket, ticketMatchesQueueFilter, ticketQueueCounts, PROACTIVE_TICKET_LABEL } from '../lib/ticket-sections';
+import { isProactiveTicket, ticketMatchesQueueFilter, ticketQueueCounts, ticketQueueSection, PROACTIVE_TICKET_LABEL } from '../lib/ticket-sections';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -521,6 +521,18 @@ export default function Page() {
     } else setTab(k);
     setSideOpen(false);
   };
+  const openConversationTicket = (link) => {
+    const ticket = tickets.find(t => t.id === link?.id && !t.deletedAt && !t.ignoredAt);
+    if (!ticket) { setNotice('That ticket is no longer available in the support queues.'); return; }
+    const section = ticketQueueSection(ticket);
+    const nextFilter = ticket.status === 'Sent' ? 'Sent Tickets'
+      : ticket.status === 'Closed' ? 'Closed Tickets'
+      : section === 'multi-awb' ? 'Multi-AWB Queue'
+      : section === 'no-awb' ? 'No-AWB Queue'
+      : section === 'proactive' ? PROACTIVE_TICKET_LABEL
+      : 'Main Support Queue';
+    setQuery(''); setFilter(nextFilter); setSelectedId(ticket.id); setTab('queue');
+  };
 
   return (
     <div className={'shell'+(sideCollapsed?' collapsed':'')}>
@@ -711,7 +723,7 @@ export default function Page() {
               <p className="small">Claude drafts with shipment facts, human edits, human approves send.</p>
               <button className="btn" disabled={busy} onClick={()=>draftWithClaude(selected)}>Draft reply with Claude</button>
               <textarea placeholder="Write or edit reply here..." value={drafts[selected.id]||''} onChange={e=>setDrafts({...drafts,[selected.id]:e.target.value})} />
-              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; update status here.'}</p>
+              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard. Your manual reply will not pause Siya AI; both of you can send unless AI is explicitly paused in Conversations.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; update status here.'}</p>
               <button className="btn primary" onClick={()=>sendReply(selected)}>Send this msg</button>
               {selected.status!=='Closed'
                 ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>
@@ -734,7 +746,7 @@ export default function Page() {
         </div>
       </>}
 
-      {tab==='conversations' && <Conversations setNotice={setNotice} user={user} />}
+      {tab==='conversations' && <Conversations setNotice={setNotice} user={user} onOpenTicket={openConversationTicket} />}
       {tab==='awb' && isAdminMgr && <AwbMaster setNotice={setNotice} onChanged={loadAll} />}
       {tab==='bulk' && isAdminMgr && <AwbMaster bulkOnly setNotice={setNotice} onChanged={loadAll} />}
 
