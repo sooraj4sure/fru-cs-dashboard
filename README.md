@@ -535,3 +535,37 @@ as before. When ON, WhatsApp only:
 
 Tests: `node --test tests/whatsapp-auto-ack.test.mjs` (fake sender, temp
 file DB — no real WhatsApp sent).
+
+## AWB lot deletion -> Trash + Clear Trash
+AWB Master > Recent lots > **Remove lot** first shows a preview confirm:
+lot AWB count, tickets to Trash, tickets kept, already-trashed count.
+A ticket moves to Trash (soft delete, restorable, history/audit kept) only
+if it has at least one lot AWB and **every** AWB on the ticket
+(`proactiveAwb` + `awb` + `awbs[]`) belongs to the deleted lot — regardless
+of queue/status/assignee, including Sent/Closed/Ignored. A ticket also
+containing another lot's AWB is kept untouched; no-AWB tickets are never
+linked. Old lots with no saved AWB list and no matching rows report that
+limitation instead of guessing.
+Inside Support queue > **Trash** filter, Admin/Manager see **Clear Trash**
+(double confirm with count): permanently deletes only tickets currently in
+Trash. Active/ignored tickets are never touched. Agents cannot clear.
+
+## WhatsApp Conversations tab (all logged-in users)
+Sidebar > **Conversations**: WhatsApp-style client list + chat bubbles,
+search by name/phone/AWB, unread counts, auto-refresh, mobile back button.
+Storage `whatsapp_conversations` keyed by phone, **last 30 messages per
+client** (older auto-removed from conversation storage only; ticket history
+untouched). Records incoming (including no-AWB pending), auto
+greeting/noted/ask-AWB, agent ticket replies/Ask-AWB and conversation
+replies; dedupe by Meta message ID; delivery ticks update from webhook
+statuses. Existing WhatsApp tickets + `whatsapp_days` pending/auto replies
+backfill on first load (deduped, capped 30).
+Reply box sends free text via Meta only inside the 24-hour window from the
+customer's last message; outside it the box is disabled with
+"template required". A conversation reply appends to the latest open
+WhatsApp ticket for that phone without changing ticket status, and is
+audited. APIs: `GET/POST /api/conversations` (login required),
+`POST /api/tickets/clear-trash` (admin/manager).
+
+Tests: `node --test tests/lot-conversations.test.mjs` (fake sender, temp
+file DB — no real WhatsApp/mail sent).

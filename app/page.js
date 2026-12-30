@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import BookingForm from './booking-form';
 import AwbMaster from './awb-master';
+import Conversations from './conversations';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -285,6 +286,19 @@ export default function Page() {
     setNotice('Ignored ticket moved to Trash.');
     loadAll();
   }
+  async function clearTrash() {
+    const count = tickets.filter(t=>t.deletedAt).length;
+    if (!count) { setNotice('Trash is already empty.'); return; }
+    if (!window.confirm(`Clear Trash permanently? All ${count} trashed ticket(s) will be permanently deleted. This cannot be undone. Active and ignored tickets will not be touched.`)) return;
+    if (!window.confirm(`Final confirm: permanently delete ${count} trashed ticket(s)?`)) return;
+    setBusy(true);
+    const r = await fetch('/api/tickets/clear-trash', { method:'POST' });
+    const d = await r.json(); setBusy(false);
+    if (!d.ok) { setNotice(d.error || 'Clear Trash failed'); return; }
+    setTickets(x=>x.filter(t=>!t.deletedAt));
+    setNotice(`Trash cleared: ${d.cleared} ticket(s) permanently deleted.`);
+    loadAll();
+  }
   async function simulate() {
     setBusy(true);
     try {
@@ -439,8 +453,8 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Main Support Queue','▦',counts.main],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
-  const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', sent:'Sent Tickets', closed:'Closed Tickets', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const tabs = [['queue','Main Support Queue','▦',counts.main],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['conversations','Conversations','✉',null],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', sent:'Sent Tickets', closed:'Closed Tickets', conversations:'Conversations', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
   const goTab = (k) => { setTab(['multi','noawb','sent','closed'].includes(k) ? 'queue' : k); setFilter(k === 'multi' ? 'Multi-AWB Queue' : k === 'noawb' ? 'No-AWB Queue' : k === 'sent' ? 'Sent Tickets' : k === 'closed' ? 'Closed Tickets' : k === 'queue' ? 'Main Support Queue' : filter); setSideOpen(false); };
 
   return (
@@ -469,7 +483,7 @@ export default function Page() {
           <div><h2>{tab==='queue' ? filter : tabTitle}</h2><div className="sub">{whatsappEnabled ? 'WhatsApp / Email' : 'Email support'} · AI category + assignment</div></div>
           <div className="search-box"><span className="search-icon">⌕</span>
             <input placeholder="Search AWB / customer / category..." value={query}
-              onChange={e=>{ setQuery(e.target.value); if(tab!=='queue') setTab('queue'); }} /></div>
+              onChange={e=>{ setQuery(e.target.value); if(tab!=='queue' && tab!=='conversations') setTab('queue'); }} /></div>
           <div className="top-actions">
             <span className="live-pill"><span className={'live-dot'+(auto?' on':'')}></span>{auto?'Live':'Paused'}{lastUpdated?' · '+lastUpdated:''}</span>
             <button className="btn ghost" onClick={()=>setAuto(!auto)}>{auto?'Pause':'Go live'}</button>
@@ -520,6 +534,10 @@ export default function Page() {
         <div className="layout">
           <div className="card">
             <h2>Support queue <span className="small">({visible.length})</span></h2>
+            {filter==='Trash' && isAdminMgr && <div className="trash-bar">
+              <span className="small">{tickets.filter(t=>t.deletedAt).length} ticket(s) in Trash. Restore individually, or permanently delete all.</span>
+              <button className="btn danger" disabled={busy || !tickets.some(t=>t.deletedAt)} onClick={clearTrash}>Clear Trash</button>
+            </div>}
             <div>{['All','Main Support Queue','Multi-AWB Queue','No-AWB Queue','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent Tickets','Closed Tickets',...(isAdminMgr?['Trash']:[])].map(f=>(
               <button key={f} className={'chip'+(filter===f?' active':'')} onClick={()=>setFilter(f)}>{f}</button>))}</div>
             <div className="queue-list">
@@ -645,6 +663,7 @@ export default function Page() {
         </div>
       </>}
 
+      {tab==='conversations' && <Conversations setNotice={setNotice} />}
       {tab==='awb' && isAdminMgr && <AwbMaster setNotice={setNotice} onChanged={loadAll} />}
       {tab==='bulk' && isAdminMgr && <AwbMaster bulkOnly setNotice={setNotice} onChanged={loadAll} />}
 

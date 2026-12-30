@@ -6,6 +6,7 @@ import { canSeeTicket } from '@/lib/tickets';
 import { ticketVisible } from '@/lib/features';
 import { sendMail, smtpConfigured } from '@/lib/mailer';
 import { sendWhatsAppText } from '@/lib/whatsapp';
+import { recordConversationMessage } from '@/lib/conversations';
 export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
@@ -60,6 +61,12 @@ export async function POST(req) {
     ...(['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(mode) ? { deliveryStatus: 'sent', deliveryStatusAt: now, deliveryError: '',
       ...(outgoingMessageId ? { outgoingMessageId } : {}) } : {}),
     history: [...(ticket.history||[]), { at: now, actor: user.email, action: isAskAwb ? 'ask-awb-sent' : 'reply-sent', details: mode + ': ' + String(message).slice(0,120) }] });
+  if (ticket.channel === 'WhatsApp' && ['meta-whatsapp-sent','chatomatic-whatsapp-sent'].includes(mode)) {
+    try { await recordConversationMessage({ phone: ticket.phone, name: ticket.client,
+      direction: 'out', text: message, at: now, messageId: outgoingMessageId || '',
+      status: 'sent', ticketId: id, source: kind === 'ask_awb' ? 'ask_awb' : 'agent',
+      countUnread: false }); } catch {}
+  }
   await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id, mode);
   return NextResponse.json({ ok: true, mode, ticket: updated });
 }

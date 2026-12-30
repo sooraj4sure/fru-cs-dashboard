@@ -339,3 +339,44 @@ tbody tr:hover{background:#f2f6fa}
 .mis-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .mis-table th,.mis-table td{padding:7px 9px;border-bottom:1px solid rgba(148,163,184,.25);text-align:left;white-space:nowrap}
 .mis-table th{text-transform:uppercase;letter-spacing:.06em;font-size:10.5px;color:#64748b}
+
+/* Trash + WhatsApp Conversations (muted green, professional) */
+.trash-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  background:#f7ece8;border:1px solid #dfc4b8;border-radius:12px;padding:10px 12px;margin:8px 0}
+.conv-wrap{display:grid;grid-template-columns:360px 1fr;gap:14px;align-items:start}
+.conv-list{max-height:calc(100dvh - 170px);display:flex;flex-direction:column}
+.conv-items{overflow:auto;margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.conv-item{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;font:inherit;
+  background:#fff;border:1px solid var(--line);border-radius:13px;padding:10px;cursor:pointer}
+.conv-item:hover{background:#f2f7f3}
+.conv-item.sel{border-color:#2e9e5b;background:linear-gradient(90deg,#dcf2e3,#f2fbf5)}
+.conv-item-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.conv-preview{font-size:12.5px;color:#4b5a68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv-item-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.conv-unread{background:#2e9e5b;color:#fff;border-radius:999px;min-width:20px;height:20px;
+  display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;padding:0 6px}
+.conv-chat{padding:0;overflow:hidden;display:flex;flex-direction:column;max-height:calc(100dvh - 170px)}
+.conv-empty{padding:28px}
+.conv-head{display:flex;gap:10px;align-items:center;padding:12px 14px;background:#eef5ef;
+  border-bottom:1px solid #d7e6da}
+.conv-back{display:none}
+.conv-messages{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px;
+  background:linear-gradient(180deg,#e8efe9,#f3f6f0);min-height:340px}
+.conv-bubble{max-width:min(72%,620px);padding:9px 12px;border-radius:14px;box-shadow:var(--shadow);
+  font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.conv-bubble.in{align-self:flex-start;background:#fff;border-top-left-radius:4px}
+.conv-bubble.out{align-self:flex-end;background:#d9f2df;border-top-right-radius:4px}
+.conv-meta{font-size:11px;color:#6a7a72;margin-top:4px;text-align:right}
+.conv-read{color:#1f7a45;font-weight:700}
+.conv-window-note{padding:8px 14px;margin:0;background:#faf3dc;border-top:1px solid #e3d3a2}
+.conv-reply{display:flex;gap:10px;padding:12px 14px;background:#f7faf7;border-top:1px solid #d7e6da}
+.conv-reply textarea{flex:1;margin:0}
+@media(max-width:900px){
+  .conv-wrap{grid-template-columns:1fr}
+  .conv-list,.conv-chat{max-height:none}
+  .conv-wrap.has-selected .conv-list{display:none}
+  .conv-wrap:not(.has-selected) .conv-chat{display:none}
+  .conv-back{display:inline-flex}
+  .conv-bubble{max-width:88%}
+  .conv-messages{min-height:50dvh}
+}

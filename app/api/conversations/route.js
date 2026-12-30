@@ -1,0 +1,43 @@
+import { NextResponse } from 'next/server';
+import { ensureSeed } from '@/lib/seed';
+import { currentUser } from '@/lib/auth';
+import { listConversations, getConversation, sendConversationReply, conversationReplyWindow } from '@/lib/conversations';
+
+// WhatsApp Conversations: visible to every logged-in user.
+export async function GET(req) {
+  await ensureSeed();
+  const user = await currentUser(req);
+  if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
+  const url = new URL(req.url);
+  const phone = url.searchParams.get('phone') || '';
+  if (phone) {
+    const conversation = await getConversation(phone, { markRead: true });
+    if (!conversation) return NextResponse.json({ ok: false, error: 'Conversation not found' }, { status: 404 });
+    return NextResponse.json({ ok: true, conversation,
+      replyWindow: conversationReplyWindow(conversation) });
+  }
+  const conversations = await listConversations({ q: url.searchParams.get('q') || '' });
+  return NextResponse.json({ ok: true, conversations: conversations.map(c => ({
+    id: c.id, phone: c.phone, name: c.name, unreadCount: c.unreadCount || 0,
+    lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview,
+    lastIncomingAt: c.lastIncomingAt, awbs: c.awbs || [],
+    messageCount: (c.messages || []).length,
+    replyWindow: conversationReplyWindow(c),
+  })) });
+}
+
+export async function POST(req) {
+  await ensureSeed();
+  const user = await currentUser(req);
+  if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
+  const body = await req.json().catch(() => ({}));
+  try {
+    const result = await sendConversationReply({
+      phone: body.phone, message: body.message, user });
+    return NextResponse.json({ ok: true, ...result,
+      replyWindow: conversationReplyWindow(result.conversation) });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: e.message, code: e.code || '' },
+      { status: e.status || 502 });
+  }
+}

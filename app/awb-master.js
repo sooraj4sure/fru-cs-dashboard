@@ -293,14 +293,30 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     e.target.value = '';
   }
   async function removeLot(batch) {
-    if (!window.confirm(`Remove lot "${batch.fileName}" (${batch.inserted} AWBs) from AWB Master? Next upload will not merge with this lot. Tickets already created will not be deleted.`)) return;
     setBusy(true);
     try {
+      const pr = await fetch('/api/awb-master/remove-lot', { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ batchId: batch.id, preview: true }) });
+      const pd = await pr.json();
+      if (!pd.ok) { setNotice(pd.error || 'Remove lot preview failed'); setBusy(false); return; }
+      const pv = pd.preview;
+      const ok = window.confirm(
+        `Remove lot "${pv.fileName}"?\n\n` +
+        `Lot AWBs: ${pv.lotAwbCount} (${pv.rowsToRemove} AWB Master rows will be deleted)\n` +
+        `Tickets moved to Trash: ${pv.ticketsToTrash}\n` +
+        `Tickets kept (also contain AWBs from another lot): ${pv.ticketsKeptMultiLot}\n` +
+        `Tickets already in Trash: ${pv.ticketsAlreadyTrashed}` +
+        (pv.limitation ? `\n\nNote: ${pv.limitation}` : '') +
+        `\n\nTrashed tickets can be restored from Trash, or permanently deleted with Clear Trash.`);
+      if (!ok) { setBusy(false); return; }
       const r = await fetch('/api/awb-master/remove-lot', { method: 'POST',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ batchId: batch.id }) });
       const d = await r.json();
-      if (!d.ok) { setNotice(d.error || 'Remove lot failed'); return; }
-      setNotice(`Lot removed: ${d.fileName}, ${d.removedRows} AWB rows deleted from AWB Master.`);
+      if (!d.ok) { setNotice(d.error || 'Remove lot failed'); setBusy(false); return; }
+      setNotice(`Lot removed: ${d.fileName}, ${d.removedRows} AWB rows deleted, ` +
+        `${d.ticketsTrashed} ticket(s) moved to Trash, ${d.ticketsKeptMultiLot} multi-lot ticket(s) kept` +
+        (d.ticketsAlreadyTrashed ? `, ${d.ticketsAlreadyTrashed} already in Trash` : '') + '.');
       await load(); onChanged?.();
     } catch (e) { setNotice('Remove lot failed: ' + e.message); }
     setBusy(false);
@@ -426,7 +442,7 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
             <span>{b.fileName} · {fmtDT(b.at)} · +{b.inserted} new, {b.duplicates} dup, {b.errorCount} err</span>
             <button className="btn ghost" disabled={busy} onClick={() => removeLot(b)}>Remove lot</button>
           </div>))}
-        <span>Remove a lot before next day upload so files do not merge. Tickets already created stay.</span>
+        <span>Remove a lot before next day upload so files do not merge. Tickets linked only to this lot move to Trash; tickets also containing another lot's AWBs are kept.</span>
       </div>}
     </div>
 
