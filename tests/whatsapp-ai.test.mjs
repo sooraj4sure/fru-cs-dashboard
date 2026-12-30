@@ -362,3 +362,130 @@ test('Claude bad replies repaired: premature AWB rejected, direct AWB gets ackno
   assert.match(b.aiReply.text, /^I understand, this delay must be frustrating\./);
   assert.match(b.aiReply.text, /share your AWB/i);
 });
+
+test('screenshot sequence: Claude natural replies preserved, no generic ack loop', async () => {
+  const { deleteConversation, listConversations, backfillWhatsAppConversations } =
+    await import('../lib/conversations.js');
+  const phone='919121212121';
+  await recordConversationMessage({ phone, name:'Screenshot Rep', direction:'in', text:'seed',
+    messageId:'shot.seed', at:new Date(T('2026-12-30T16:59:00+05:30')).toISOString() });
+  await recordConversationMessage({ phone, name:'Screenshot Rep', direction:'out',
+    text:'Sure, I understand.', messageId:'shot.old-ack', source:'ai', countUnread:false,
+    at:new Date(T('2026-12-30T16:59:30+05:30')).toISOString() });
+  await update('whatsapp_conversations', phone, { lastAiGreetingDate:'2026-12-30' });
+  const natural = new Map([
+    ['What you are understanding', 'Sorry for the confusion. I meant I can help with your FR U shipment or support query. Please tell me what you need help with.'],
+    ['What bache', 'Main yahan FR U shipment aur support queries mein help karne ke liye hoon. Please batayein, aapko kis cheez mein help chahiye?'],
+    ['Suraj aap ache nhi ho', 'Sorry agar meri kisi baat se bura laga. Main FR U support ke liye yahan hoon; please batayein, main aapki kya help kar sakta hoon?'],
+    ['What can you do for me ?', 'I can help with shipment status, delivery issues, pickup requests and support complaints. Please tell me what you need help with.'],
+    ['Meaning?', 'I meant I can check shipment status, help with delivery issues or pickup requests, and raise support complaints for our team.'],
+    ['Can you track status', 'Yes, I can track it for you. Please share your AWB / tracking number and company name so I can verify and check.'],
+  ]);
+  const naturalCaller = async ({ prompt }) => {
+    const data = JSON.parse(prompt);
+    return { success:true, model:'fake-claude',
+      text: JSON.stringify({ reply: natural.get(data.customerMessage) || data.requiredMeaning,
+        intent: data.requiredAction, confidence: 96 }),
+      usage:{ inputTokens:120, outputTokens:45 } };
+  };
+  const replies = [];
+  let minute = 0;
+  for (const text of natural.keys()) {
+    const r = await handleIncoming(wa(phone, text, 'shot.' + (++minute), 'Screenshot Rep'),
+      'WhatsApp', opts(T(`2026-12-30T17:0${minute}:00+05:30`), { claudeCaller: naturalCaller }));
+    replies.push(r.aiReply.text);
+    assert.equal(r.aiReply.text, natural.get(text));
+    assert.doesNotMatch(r.aiReply.text, /^Sure, I understand\.?$/i);
+    if (text !== 'Can you track status') assert.equal(r.ticketIds.length, 0, text);
+  }
+  assert.equal(new Set(replies).size, replies.length);
+  const trackTicketId = (await list('tickets')).find(t => t.phone === phone && !t.deletedAt)?.id;
+  assert.ok(trackTicketId);
+
+  // Delete chat history only: tag/pause/greeting preserved, scope preserved.
+  await setConversationClientTag(phone, 'ABC Traders', mgr);
+  await setConversationAiEnabled(phone, false, mgr);
+  await insert('ai_usage', { id:'aiu-delete-preserve', at:new Date().toISOString(), phone,
+    clientTag:'ABC Traders', ticketId:trackTicketId, inputTokens:10, outputTokens:5, totalTokens:15 });
+  await assert.rejects(() => deleteConversation(phone, agent), /Only Admin\/Manager/);
+  const deleted = await deleteConversation(phone, mgr);
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.clientTag, 'ABC Traders');
+  let clearedConv = await getConversation(phone);
+  assert.ok(clearedConv);
+  assert.equal(clearedConv.clientTag, 'ABC Traders');
+  assert.equal(clearedConv.paused, true);
+  assert.equal(clearedConv.lastAiGreetingDate, '2026-12-30');
+  assert.equal(clearedConv.messages.length, 0);
+  assert.equal(clearedConv.unreadCount, 0);
+  assert.equal(clearedConv.lastMessagePreview, '');
+  assert.ok((await listConversations()).some(c => c.phone === phone && c.clientTag === 'ABC Traders'));
+  await backfillWhatsAppConversations();
+  clearedConv = await getConversation(phone);
+  assert.equal(clearedConv.messages.length, 0);
+  assert.equal(clearedConv.clientTag, 'ABC Traders');
+  assert.ok(await get('tickets', trackTicketId));
+  assert.ok(await get('awb_master', 'awb-36170000000101'));
+  assert.ok(await get('ai_usage', 'aiu-delete-preserve'));
+  assert.ok((await list('audit')).some(a => a.action === 'whatsapp-chat-history-deleted' &&
+    a.actor === mgr.email && a.details.includes(phone) && /tag ABC Traders preserved/.test(a.details)));
+  await setConversationAiEnabled(phone, true, mgr);
+  const fresh = await handleIncoming(wa(phone, 'Hi', 'shot.fresh', 'Screenshot Rep'),
+    'WhatsApp', opts(T('2027-01-01T10:00:00+05:30'), { claudeCaller: naturalCaller }));
+  const freshConv = await getConversation(phone);
+  assert.ok(freshConv);
+  assert.equal(freshConv.clientTag, 'ABC Traders');
+  assert.ok(freshConv.messages.some(m => m.text === 'Hi'));
+  assert.ok(!freshConv.messages.some(m => m.text === 'What bache'));
+  assert.ok(fresh.aiReply.text);
+});
+
+test('generic ack Claude reply and Claude failure use complete contextual fallback', async () => {
+  const genericCaller = async () => ({ success:true, model:'fake-claude',
+    text: JSON.stringify({ reply:'Sure, I understand.', intent:'support', confidence:80 }),
+    usage:{ inputTokens:10, outputTokens:5 } });
+  const phone='919131313131';
+  await recordConversationMessage({ phone, name:'Fallback Rep', direction:'in', text:'seed',
+    messageId:'fallback.seed', at:new Date(T('2026-12-30T17:20:00+05:30')).toISOString() });
+  await update('whatsapp_conversations', phone, { lastAiGreetingDate:'2026-12-30' });
+  const cap = await handleIncoming(wa(phone,'What else can you do?','fallback.1','Fallback Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:21:00+05:30'), { claudeCaller: genericCaller }));
+  assert.equal(cap.aiReply.usedFallback, true);
+  assert.match(cap.aiReply.text, /shipment status, delivery issues, pickup requests and support complaints/);
+  assert.doesNotMatch(cap.aiReply.text, /Sure, I understand/);
+  const meaning = await handleIncoming(wa(phone,'Meaning?','fallback.2','Fallback Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:22:00+05:30'), { claudeCaller: genericCaller }));
+  assert.match(meaning.aiReply.text, /Sorry for the confusion\. In simple words, my previous message meant:/);
+  assert.match(meaning.aiReply.text, /shipment status/);
+  claudeMode='fail';
+  const personal = await handleIncoming(wa(phone,'Suraj aap ache nhi ho','fallback.3','Fallback Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:23:00+05:30')));
+  claudeMode='ok';
+  assert.equal(personal.aiReply.usedFallback, true);
+  assert.match(personal.aiReply.text, /Sorry agar meri kisi baat se bura laga/);
+  assert.doesNotMatch(personal.aiReply.text, /samajh gaya\.?$/i);
+});
+
+test('repeated exact Claude reply repaired; unsafe scope/promise replies fall back', async () => {
+  const phone='919141414141';
+  await recordConversationMessage({ phone, name:'Repeat Rep', direction:'in', text:'seed',
+    messageId:'repeat.seed', at:new Date(T('2026-12-30T17:30:00+05:30')).toISOString() });
+  await update('whatsapp_conversations', phone, { lastAiGreetingDate:'2026-12-30' });
+  const sameCaller = async () => ({ success:true, model:'fake-claude',
+    text: JSON.stringify({ reply:'Sure, please tell me your other query.', intent:'clarify_query', confidence:90 }),
+    usage:{ inputTokens:10, outputTokens:10 } });
+  const first = await handleIncoming(wa(phone,'yes i do have another query','repeat.1','Repeat Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:31:00+05:30'), { claudeCaller: sameCaller }));
+  const second = await handleIncoming(wa(phone,'yes i do have another query','repeat.2','Repeat Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:32:00+05:30'), { claudeCaller: sameCaller }));
+  assert.notEqual(second.aiReply.text, first.aiReply.text);
+  assert.match(second.aiReply.text, /^As I mentioned, sure, please tell me your other query\./);
+  const weatherCaller = async () => ({ success:true, model:'fake-claude',
+    text: JSON.stringify({ reply:'It is sunny and 28 degrees today.', intent:'outside', confidence:90 }),
+    usage:{ inputTokens:10, outputTokens:10 } });
+  const weather = await handleIncoming(wa(phone,'what is the weather today?','repeat.3','Repeat Rep'),
+    'WhatsApp', opts(T('2026-12-30T17:33:00+05:30'), { claudeCaller: weatherCaller }));
+  assert.equal(weather.aiReply.usedFallback, true);
+  assert.match(weather.aiReply.text, /FR U shipment and support queries/);
+  assert.doesNotMatch(weather.aiReply.text, /sunny|28 degrees/);
+});

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureSeed } from '@/lib/seed';
 import { currentUser } from '@/lib/auth';
-import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled } from '@/lib/conversations';
+import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled, clearConversationHistory } from '@/lib/conversations';
 
 // WhatsApp Conversations: visible to every logged-in user.
 export async function GET(req) {
@@ -39,6 +39,11 @@ export async function POST(req) {
       const conversation = await setConversationClientTag(body.phone, body.clientTag, user);
       return NextResponse.json({ ok: true, conversation,
         replyWindow: conversationReplyWindow(conversation) });
+    }
+    if (body.action === 'delete') {
+      const result = await clearConversationHistory(body.phone, user);
+      return NextResponse.json({ ok: true, ...result,
+        replyWindow: conversationReplyWindow(result.conversation) });
     }
     if (body.action === 'ai-toggle') {
       const conversation = await setConversationAiEnabled(body.phone, Boolean(body.enabled), user);

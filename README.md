@@ -570,6 +570,12 @@ greeting/noted/ask-AWB, agent ticket replies/Ask-AWB and conversation
 replies; dedupe by Meta message ID; delivery ticks update from webhook
 statuses. Existing WhatsApp tickets + `whatsapp_days` pending/auto replies
 backfill on first load (deduped, capped 30).
+Admin/Manager see **Delete chat history** in the chat header. Confirmation
+shows name/phone and states the client tag will remain. It clears messages,
+unread count, last-message preview and media references only; the
+conversation record, client tag/suggestions, AI pause/takeover and greeting
+state are preserved. Tickets, AWB Master rows, AI token usage and audit
+history are not deleted, and cleared history is not restored by backfill.
 Reply box sends free text via Meta only inside the 24-hour window from the
 customer's last message; outside it the box is disabled with
 "template required". A conversation reply appends to the latest open
@@ -622,19 +628,20 @@ Safety is enforced in code, not by Claude:
   customer left, Siya AI/agent right, system events centred. Other-AWB and
   unrelated chat stays only in the Conversations tab (full last-30 chat).
   Multi-AWB ambiguous asks which AWB; "all" handles each.
-- Siya talks acknowledgement-first like a human: she first acknowledges
-  the customer's intent/emotion/context in one short natural line, then
-  answers or asks the next needed detail. Vague follow-ups ("another
-  query", "one more thing", "yes", "I need help") get "Sure, please tell
-  me your query" — no AWB demand and no ticket until the customer says
-  what the query is; AWB is asked only for shipment/status/complaint
-  queries. Delay, delivered-not-received, damage, pickup, payment,
-  billing, angry and thank-you messages each get a contextual
-  acknowledgement before the next step/escalation. Conversational turns
-  have no robotic headings; headings are only for status/escalation
-  formal updates. Claude replies that jump straight to AWB/status are
-  deterministically repaired with an acknowledgement (premature AWB
-  requests on vague follow-ups are replaced with ask-query).
+- Claude is the primary conversational writer and uses recent chat context
+  to answer the customer's actual message naturally, acknowledging intent
+  or emotion specifically when relevant. Code is only the safety layer
+  (ownership/status facts, scope, false promises/leaks, greeting and
+  formatting); deterministic text is fallback only when Claude fails or
+  returns an unsafe/generic/repeated reply. A generic acknowledgement is
+  never sent as the whole reply. Capability questions ("What can you do
+  for me?") list shipment status, delivery issues, pickup and complaints;
+  clarification questions ("Meaning?", "What you are understanding")
+  explain Siya's previous/quoted message simply; personal/Hinglish
+  messages get a polite human redirect to FR U support. Vague follow-ups
+  ("another query", "one more thing", "yes", "I need help") ask what the
+  query is first — no AWB demand and no ticket until the customer says
+  what the query is.
 - Siya replies use clean WhatsApp formatting (bold heading, one labelled
   fact per line, no pipes/tables/sign-off). Delivered status shows
   **Delivered On** date/time (IST, when scan/delivered date is available)

@@ -148,6 +148,26 @@ export default function Conversations({ setNotice, user }) {
     } catch (e) { setNotice('Action failed: ' + e.message); }
     setBusy(false);
   }
+  async function deleteConv() {
+    if (!conv || !isAdminMgr) return;
+    const label = `${conv.name || 'WhatsApp Customer'} (${conv.phone})`;
+    if (!window.confirm(`Delete chat history with ${label}?\n\nThis clears messages, unread count, preview and media references only. The client tag${conv.clientTag ? ` (${conv.clientTag})` : ''}, AI pause/takeover and greeting state will remain. Tickets, AWB Master rows, AI token usage and audit history will NOT be deleted.\n\nThis cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      const r = await fetch('/api/conversations', { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', phone: conv.phone }) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Delete chat history failed'); return; }
+      setConv(d.conversation); setReplyWindow(d.replyWindow); setDraft('');
+      setList(x => x.map(c => c.phone === conv.phone
+        ? { ...c, unreadCount: 0, lastMessageAt: '', lastMessagePreview: '', messageCount: 0,
+            clientTag: d.conversation.clientTag || c.clientTag || '' }
+        : c));
+      setNotice(`Chat history deleted: ${label}. Client tag remains${d.conversation.clientTag ? ': ' + d.conversation.clientTag : ''}.`);
+    } catch (e) { setNotice('Delete chat history failed: ' + e.message); }
+    finally { setBusy(false); }
+  }
   const windowOpen = replyWindow?.open;
   return (
     <div className={'conv-wrap' + (selectedPhone ? ' has-selected' : '')}>
@@ -195,6 +215,8 @@ export default function Conversations({ setNotice, user }) {
             <span className={'badge ' + (windowOpen ? 'open' : 'delivery-failed')}>
               {windowOpen ? 'Reply window open' : 'Template required'}
             </span>
+            {isAdminMgr && <button className="btn danger" disabled={busy} onClick={deleteConv}>
+              Delete chat history</button>}
           </div>
           <div className="conv-ai-bar">
             {isAdminMgr ? <>
