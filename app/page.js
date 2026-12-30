@@ -156,6 +156,10 @@ export default function Page() {
   const [restoreNotes, setRestoreNotes] = useState({});
   const [whatsappAutoAck, setWhatsappAutoAck] = useState({ enabled:false });
   const [whatsappAutoAckStats, setWhatsappAutoAckStats] = useState(null);
+  const [whatsappAi, setWhatsappAi] = useState({ enabled:false });
+  const [whatsappAiEnv, setWhatsappAiEnv] = useState(null);
+  const [aiUsage, setAiUsage] = useState(null);
+  const [aiPeriod, setAiPeriod] = useState('30d');
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
@@ -170,6 +174,9 @@ export default function Page() {
       if (s.categoryOwners) setOwners(s.categoryOwners);
       if (s.whatsappAutoAck) setWhatsappAutoAck(s.whatsappAutoAck);
       if (s.whatsappAutoAckStats) setWhatsappAutoAckStats(s.whatsappAutoAckStats);
+      if (s.whatsappAi) setWhatsappAi(s.whatsappAi);
+      if (s.whatsappAiEnv) setWhatsappAiEnv(s.whatsappAiEnv);
+      if (s.aiUsage) setAiUsage(s.aiUsage);
       if (isAdminMgr) {
         const [rRes, aRes, wRes, skRes, igRes] = await Promise.all([fetch('/api/reports'), fetch('/api/audit'), fetch('/api/awb-master'), fetch('/api/admin/skipped-mails'), fetch('/api/admin/ignored-tickets')]);
         const r = await rRes.json(), a = await aRes.json(), w = await wRes.json().catch(()=>({})), sk = await skRes.json().catch(()=>({})), ig = await igRes.json().catch(()=>({}));
@@ -404,6 +411,30 @@ export default function Page() {
       setNotice(enabled ? 'WhatsApp auto greeting / AWB gate enabled.' : 'WhatsApp auto greeting / AWB gate disabled. Old WhatsApp flow restored.'); }
     else setNotice(d.error || 'Setting save failed');
   }
+  async function saveWhatsappAi(enabled) {
+    setBusy(true);
+    const r = await fetch('/api/settings', { method:'PATCH', headers:{'content-type':'application/json'},
+      body:JSON.stringify({ whatsappAi:{ enabled } }) });
+    const d = await r.json(); setBusy(false);
+    if (d.ok) { setWhatsappAi(d.whatsappAi); setWhatsappAiEnv(d.whatsappAiEnv); setAiUsage(d.aiUsage);
+      setNotice(enabled ? 'WhatsApp Siya AI automation enabled for all chats. Tag clients in Conversations.' : 'WhatsApp Siya AI automation disabled. Previous gate/manual flow restored.'); }
+    else setNotice(d.error || 'Setting save failed');
+  }
+  async function loadAiUsage(period) {
+    setAiPeriod(period);
+    const r = await fetch('/api/settings?period=' + period); const d = await r.json();
+    if (d.aiUsage) setAiUsage(d.aiUsage);
+  }
+  function downloadAiUsageCsv() {
+    if (!aiUsage) return;
+    const rows = [['Client','Calls','Input tokens','Output tokens','Total tokens','Conversations','Avg tokens/conversation','Estimated cost'],
+      ...(aiUsage.byClient||[]).map(x=>[x.label,x.calls,x.inputTokens,x.outputTokens,x.totalTokens,x.conversations,x.avgTokensPerConversation,aiUsage.priceConfigured?x.estimatedCost:''])];
+    const csv = rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+    a.download = 'whatsapp-ai-token-usage-' + aiPeriod + '.csv'; a.click();
+    URL.revokeObjectURL(a.href);
+  }
   async function addUser() {
     const r = await fetch('/api/users', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(newUser) });
     const d = await r.json();
@@ -551,6 +582,8 @@ export default function Page() {
                 <span className="badge">{t.category}{t.confidence!=null?' '+t.confidence+'%':''}</span>
                 {t.priority==='High' && <span className="badge high">High</span>}
                 <span className="badge">{t.channel}</span>
+                {t.clientTag && <span className="badge open">Client: {t.clientTag}</span>}
+                {t.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
                 <span className="badge">{t.serviceType||'C2C'}</span>
                 {whatsappEnabled && deliveryBadge(t)}
                 <span className="badge">{userName(t.assigneeId)}</span>
@@ -576,6 +609,8 @@ export default function Page() {
               <span className="badge">{selected.channel}</span>
               <span className="badge">{selected.serviceType||'C2C'}</span>
               {selected.source && <span className="badge">{selected.source}</span>}
+              {selected.clientTag && <span className="badge open">Client: {selected.clientTag}</span>}
+              {selected.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
               {whatsappEnabled && deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
               {cleanSubject(selected.subject) && <p className="small">Subject: {cleanSubject(selected.subject)}</p>}
@@ -663,7 +698,7 @@ export default function Page() {
         </div>
       </>}
 
-      {tab==='conversations' && <Conversations setNotice={setNotice} />}
+      {tab==='conversations' && <Conversations setNotice={setNotice} user={user} />}
       {tab==='awb' && isAdminMgr && <AwbMaster setNotice={setNotice} onChanged={loadAll} />}
       {tab==='bulk' && isAdminMgr && <AwbMaster bulkOnly setNotice={setNotice} onChanged={loadAll} />}
 
@@ -691,6 +726,32 @@ export default function Page() {
             onChange={e=>saveWhatsappAutoAck(e.target.checked)} /> Enabled</label>
           <p className="small">Today: {whatsappAutoAckStats ? `${whatsappAutoAckStats.customersToday} customers · ${whatsappAutoAckStats.greetingsToday} greetings · ${whatsappAutoAckStats.askAwbToday} ask-AWB · ${whatsappAutoAckStats.notedAwbsToday} noted AWBs · ${whatsappAutoAckStats.pendingToday} pending no-AWB` : 'loading...'}
           {whatsappAutoAckStats?.lastAutoAt ? ` · Last auto reply ${new Date(whatsappAutoAckStats.lastAutoAt).toLocaleString()} (${whatsappAutoAckStats.lastAutoKind} ${whatsappAutoAckStats.lastAutoStatus})` : ''}</p>
+        </div>
+
+        <div className="card"><h2>WhatsApp Siya AI automation</h2>
+          <p className="small">24/7 custom Claude replies for all WhatsApp chats. Status is shared only when the chat client tag matches the AWB Master file client for that AWB. Untagged/mismatch/not-in-master AWBs are forwarded to the team without status. Every AWB gets its own ticket with full conversation log. Status-only AI resolution adds <b>Resolved by Siya AI</b> tag and does not close the ticket. When AI is ON it replaces the auto-greeting gate, so customers get one reply only.</p>
+          <label className="small"><input type="checkbox" checked={Boolean(whatsappAi.enabled)} disabled={busy || user.role!=='admin'}
+            onChange={e=>saveWhatsappAi(e.target.checked)} /> Enabled (Admin master switch)</label>
+          {user.role!=='admin' && <span className="small"> Admin only to change.</span>}
+          <p className="small">Claude: {whatsappAiEnv ? (whatsappAiEnv.claudeConfigured ? 'configured · model '+whatsappAiEnv.model : 'ANTHROPIC_API_KEY missing') : 'loading...'} · WhatsApp send: {whatsappAiEnv?.whatsappSendConfigured ? 'configured' : 'check WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID'} · Before enabling: upload AWB Master master file with client names and tag clients in Conversations.</p>
+          <h3>AI token burn</h3>
+          <div>{[['today','Today'],['7d','Last 7 days'],['30d','Last 30 days'],['all','All time']].map(([v,l])=>(
+            <button key={v} className={'chip'+(aiPeriod===v?' active':'')} onClick={()=>loadAiUsage(v)}>{l}</button>))}
+            <button className="btn" style={{marginLeft:8}} disabled={!aiUsage} onClick={downloadAiUsageCsv}>Download CSV</button></div>
+          {aiUsage ? <>
+            <p className="small">Calls: <b>{aiUsage.totals.calls}</b> · Input: <b>{aiUsage.totals.inputTokens}</b> · Output: <b>{aiUsage.totals.outputTokens}</b> · Total: <b>{aiUsage.totals.totalTokens}</b> · Failures/fallbacks: {aiUsage.totals.failures}{aiUsage.priceConfigured ? ' · Estimated cost: '+aiUsage.totals.estimatedCost : ' · Cost not shown (token price env not configured)'}</p>
+            <div className="ai-usage-grid">
+              <div><h4>Client-wise</h4><div className="table-wrap"><table><thead><tr><th>Client</th><th>Calls</th><th>Total</th><th>Avg/chat</th></tr></thead>
+                <tbody>{(aiUsage.byClient||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td><td>{x.avgTokensPerConversation}</td></tr>)}</tbody></table></div>
+                {(aiUsage.byClient||[]).length===0 && <p className="small">No AI usage in this period.</p>}</div>
+              <div><h4>Chat / phone-wise</h4><div className="table-wrap"><table><thead><tr><th>Chat</th><th>Calls</th><th>Total</th></tr></thead>
+                <tbody>{(aiUsage.byPhone||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td></tr>)}</tbody></table></div></div>
+              <div><h4>Ticket / AWB-wise</h4><div className="table-wrap"><table><thead><tr><th>Ticket</th><th>Calls</th><th>Total</th></tr></thead>
+                <tbody>{(aiUsage.byTicket||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td></tr>)}</tbody></table></div></div>
+            </div>
+            <p className="small">Top clients: {(aiUsage.topClients||[]).map(x=>x.label+' ('+x.totalTokens+')').join(', ')||'-'}<br/>
+            Lowest clients: {(aiUsage.bottomClients||[]).map(x=>x.label+' ('+x.totalTokens+')').join(', ')||'-'}</p>
+          </> : <p className="small">Loading token usage...</p>}
         </div>
         <div className="card"><h2>Evening admin summary email</h2>
           <p className="small">Daily 7:00 PM IST by Vercel Cron via n8n: pickups requested/arranged/completed, complicated cases, open by category, completed and pending by user.</p>

@@ -583,3 +583,50 @@ Old backfilled media without a stored media ID shows a placeholder.
 Tests: `node --test tests/lot-conversations.test.mjs
 tests/conversation-media.test.mjs` (fake sender/Graph fetch, temp file DB —
 no real WhatsApp sent or downloaded).
+
+## WhatsApp Siya AI automation (default OFF)
+
+Admin tab → **WhatsApp Siya AI automation** (Admin master switch). Default
+OFF until enabled after push. When ON it supersedes the auto-greeting gate
+(one reply only) and replies 24/7 in the customer's language
+(English/Hindi/Hinglish) using Claude (`ANTHROPIC_API_KEY`,
+`ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` env names only; values stay in
+Vercel env).
+
+Safety is enforced in code, not by Claude:
+
+- Upload the **AWB Master master file with client names** first. That file is
+  the primary AWB ownership source, including Blue Dart. Courier/portal
+  client names are secondary only and never override the master file.
+- In **Conversations**, Admin/Manager tags each chat to a client from the
+  AWB Master client list. The system suggests tags from AWBs the customer
+  sent (candidates with counts) but never auto-assigns. Tag is visible to
+  all logged-in users. Many representatives can share the same client tag.
+- Status is shared only when chat tag matches the AWB Master client for that
+  AWB. Mismatch: no status, internal ticket says Client A is asking Client
+  B's AWB details (customer reply reveals neither). Untagged/walk-in: no
+  status, AI asks company/query/AWB and raises a walk-in ticket. AWB not in
+  AWB Master: reply only says ticket raised/request forwarded to team.
+- Authorized AWBs are tracked immediately (Delhivery/Xpressbees/DTDC/LR).
+  Blue Dart uses fresh AWB Master/agent status; stale/no status says
+  checking/forwarded and re-queues the Blue Dart agent.
+- Every AWB gets a separate ticket (same open customer+AWB updates, no
+  duplicate), with full client/AI/agent conversation log until manually
+  closed. Multi-AWB ambiguous asks which AWB; "all" handles each.
+- Status-only AI resolution adds **Resolved by Siya AI** tag; ticket stays
+  open for manual close. COD/refund/damage/lost/address change/cancel/
+  angry/legal/billing/price/pickup changes escalate to team. AI answers
+  only FR U shipment/support topics; outside topics get a short redirect.
+- Human takeover: Pause AI / Take over per chat in Conversations (any
+  logged-in agent). Manual reply from Conversations or ticket pauses AI
+  for that chat for 12 hours; Resume AI restores it.
+- Admin token-burn panel: client-wise, chat/phone-wise, ticket/AWB-wise,
+  untagged/walk-in separate, today/7d/30d/all, top/lowest clients, CSV
+  download. Estimated cost shows only if `AI_INPUT_TOKEN_PRICE_PER_1M` and
+  `AI_OUTPUT_TOKEN_PRICE_PER_1M` are configured; otherwise tokens only.
+
+Setup: push latest zip → upload AWB Master master file with client names →
+tag clients in Conversations → Admin enables WhatsApp Siya AI automation →
+test untagged, tagged authorized, mismatch and not-in-master AWBs.
+Tests: `node --test tests/whatsapp-ai.test.mjs` (fake Claude/courier/sender,
+temp DB; no real WhatsApp/Claude/courier calls).

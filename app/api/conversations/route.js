@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureSeed } from '@/lib/seed';
 import { currentUser } from '@/lib/auth';
-import { listConversations, getConversation, sendConversationReply, conversationReplyWindow } from '@/lib/conversations';
+import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled } from '@/lib/conversations';
 
 // WhatsApp Conversations: visible to every logged-in user.
 export async function GET(req) {
@@ -21,6 +21,9 @@ export async function GET(req) {
     id: c.id, phone: c.phone, name: c.name, unreadCount: c.unreadCount || 0,
     lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview,
     lastIncomingAt: c.lastIncomingAt, awbs: c.awbs || [],
+    clientTag: c.clientTag || '', suggestedTags: c.suggestedTags || [],
+    aiEnabled: c.aiEnabled, aiPaused: c.paused, aiPausedUntil: c.aiPausedUntil || '',
+    ticketLinks: c.ticketLinks || [],
     messageCount: (c.messages || []).length,
     replyWindow: conversationReplyWindow(c),
   })) });
@@ -32,6 +35,16 @@ export async function POST(req) {
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   try {
+    if (body.action === 'tag') {
+      const conversation = await setConversationClientTag(body.phone, body.clientTag, user);
+      return NextResponse.json({ ok: true, conversation,
+        replyWindow: conversationReplyWindow(conversation) });
+    }
+    if (body.action === 'ai-toggle') {
+      const conversation = await setConversationAiEnabled(body.phone, Boolean(body.enabled), user);
+      return NextResponse.json({ ok: true, conversation,
+        replyWindow: conversationReplyWindow(conversation) });
+    }
     const result = await sendConversationReply({
       phone: body.phone, message: body.message, user });
     return NextResponse.json({ ok: true, ...result,

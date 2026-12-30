@@ -426,3 +426,6 @@ tbody tr:hover{background:#f2f6fa}
   .conv-wrap{min-height:0}
   .conv-messages{min-height:50dvh}
 }
+.conv-ai-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 14px;background:#e7f3ee;border-bottom:1px solid #cfe3d8}
+.conv-ai-bar select{margin-left:6px;max-width:240px}
+.ai-usage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}

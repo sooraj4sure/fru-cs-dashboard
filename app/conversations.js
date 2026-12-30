@@ -70,9 +70,10 @@ function MediaBubble({ phone, m }) {
 }
 const sourceLabel = (m) => m.direction === 'in' ? ''
   : m.source === 'auto' ? 'Auto reply · '
+  : m.source === 'ai' ? 'Siya AI · '
   : m.source === 'ask_awb' ? 'Ask AWB · ' : 'Agent · ';
 
-export default function Conversations({ setNotice }) {
+export default function Conversations({ setNotice, user }) {
   const [list, setList] = useState([]);
   const [q, setQ] = useState('');
   const [selectedPhone, setSelectedPhone] = useState('');
@@ -80,6 +81,8 @@ export default function Conversations({ setNotice }) {
   const [replyWindow, setReplyWindow] = useState(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tagDraft, setTagDraft] = useState('');
+  const isAdminMgr = user && ['admin','manager'].includes(user.role);
   const [loading, setLoading] = useState(true);
   const chatRef = useRef(null);
   const selectedRef = useRef('');
@@ -99,7 +102,7 @@ export default function Conversations({ setNotice }) {
     try {
       const r = await fetch('/api/conversations?phone=' + encodeURIComponent(phone));
       const d = await r.json();
-      if (d.ok) { setConv(d.conversation); setReplyWindow(d.replyWindow);
+      if (d.ok) { setConv(d.conversation); setReplyWindow(d.replyWindow); setTagDraft(d.conversation.clientTag || d.conversation.suggestedTags?.[0]?.clientTag || '');
         setList(x => x.map(c => c.phone === phone ? { ...c, unreadCount: 0 } : c)); }
       else setNotice(d.error || 'Conversation load failed');
     } catch (e) { setNotice('Conversation load failed: ' + e.message); }
@@ -134,6 +137,17 @@ export default function Conversations({ setNotice }) {
     setBusy(false);
   }
 
+  async function postAction(body, okMsg) {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/conversations', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!d.ok) setNotice(d.error || 'Action failed');
+      else { setConv(d.conversation); setReplyWindow(d.replyWindow); setNotice(okMsg); loadList(); }
+    } catch (e) { setNotice('Action failed: ' + e.message); }
+    setBusy(false);
+  }
   const windowOpen = replyWindow?.open;
   return (
     <div className={'conv-wrap' + (selectedPhone ? ' has-selected' : '')}>
@@ -152,7 +166,7 @@ export default function Conversations({ setNotice }) {
               <span className="avatar">{initials(c.name)}</span>
               <span className="conv-item-main">
                 <b>{c.name || 'WhatsApp Customer'}</b>
-                <span className="conv-phone">{c.phone}</span>
+                <span className="conv-phone">{c.phone}{c.clientTag ? ' · ' : ''}{c.clientTag && <span className="badge open">{c.clientTag}</span>}{c.aiPaused ? ' · AI paused' : ''}</span>
                 <span className="conv-preview">{c.lastMessagePreview || ''}</span>
               </span>
               <span className="conv-item-side">
@@ -174,11 +188,28 @@ export default function Conversations({ setNotice }) {
             <span className="avatar">{initials(conv.name)}</span>
             <div style={{ flex: 1 }}>
               <b>{conv.name || 'WhatsApp Customer'}</b>
-              <div className="small">{conv.phone}{' · Last '}{(conv.messages || []).length} messages</div>
+              <div className="small">{conv.phone}{' · Last '}{(conv.messages || []).length} messages
+                {conv.clientTag ? <> · <span className="badge open">Client: {conv.clientTag}</span></> : ' · Untagged / Walk-in'}
+                {' · '}{conv.paused ? 'AI paused (human takeover)' : 'AI active'}</div>
             </div>
             <span className={'badge ' + (windowOpen ? 'open' : 'delivery-failed')}>
               {windowOpen ? 'Reply window open' : 'Template required'}
             </span>
+          </div>
+          <div className="conv-ai-bar">
+            {isAdminMgr ? <>
+              <label className="small">Client tag
+                <select value={tagDraft} onChange={e=>setTagDraft(e.target.value)}>
+                  <option value="">Untagged / Walk-in</option>
+                  {(conv.clientOptions || []).map(o=><option key={o} value={o}>{o}</option>)}
+                </select></label>
+              <button className="btn" disabled={busy} onClick={()=>postAction({action:'tag',phone:conv.phone,clientTag:tagDraft}, tagDraft ? 'Client tag saved: '+tagDraft : 'Client tag removed.')}>Save tag</button>
+              {(conv.suggestedTags || []).length > 0 && <span className="small">Suggested from AWB Master: {(conv.suggestedTags||[]).map(x=>`${x.clientTag} (${x.count})`).join(', ')}</span>}
+            </> : <span className="small">{conv.clientTag ? 'Tagged client: '+conv.clientTag : 'Untagged / Walk-in'} · Tag change: Admin/Manager only</span>}
+            <button className="btn" disabled={busy}
+              onClick={()=>postAction({action:'ai-toggle',phone:conv.phone,enabled:Boolean(conv.paused)}, conv.paused ? 'Siya AI resumed for this chat.' : 'Human takeover: Siya AI paused for this chat.')}>
+              {conv.paused ? 'Resume AI' : 'Pause AI / Take over'}</button>
+            {(conv.ticketLinks || []).length > 0 && <span className="small">Tickets: {(conv.ticketLinks||[]).slice(0,6).map(t=>`${t.id} (${t.awb}${t.aiResolvedBySiya ? ', Resolved by Siya AI' : ''})`).join(' · ')}</span>}
           </div>
           <div className="conv-messages" ref={chatRef}>
             {(conv.messages || []).map((m, i) => (
