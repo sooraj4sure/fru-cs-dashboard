@@ -16,10 +16,58 @@ const fmtTime = (v) => {
 const ticks = (m) => {
   if (m.direction !== 'out') return '';
   if (m.status === 'failed') return 'Failed';
-  if (m.status === 'read') return '✓✓ Read';
-  if (m.status === 'delivered') return '✓✓ Delivered';
-  return '✓ Sent';
+  if (m.status === 'read') return '✓✓';
+  if (m.status === 'delivered') return '✓✓';
+  return '✓';
 };
+const mediaUrl = (phone, m, download = false) =>
+  '/api/conversations/media?phone=' + encodeURIComponent(phone) +
+  (m.id ? '&messageId=' + encodeURIComponent(m.id)
+    : '&mediaId=' + encodeURIComponent(m.media?.mediaId || '')) +
+  (download ? '&download=1' : '');
+const mediaLabel = (m) => ({ image: 'Photo', sticker: 'Sticker', document: 'Document',
+  video: 'Video', audio: 'Audio' }[m.media?.type || m.type] || 'Media');
+const isPlaceholder = (m) => /^\[(image|document|video|audio|sticker|media) message\]$/i.test(String(m.text || '').trim());
+
+function MediaBubble({ phone, m }) {
+  const [failed, setFailed] = useState(false);
+  const media = m.media;
+  const type = media?.type || m.type;
+  if (!media?.mediaId) {
+    return <div className="conv-media-missing">{mediaLabel(m)} unavailable
+      <span>Old media was not stored by the dashboard.</span></div>;
+  }
+  if (failed) {
+    return <div className="conv-media-missing">{mediaLabel(m)} could not be loaded
+      <span>It may have expired on Meta. Ask the customer to send it again.</span></div>;
+  }
+  const src = mediaUrl(phone, m);
+  if (type === 'image' || type === 'sticker') {
+    return <a className={'conv-media-img' + (type === 'sticker' ? ' sticker' : '')}
+      href={src} target="_blank" rel="noreferrer" title="Open full image">
+      <img src={src} alt={media.caption || mediaLabel(m)} loading="lazy"
+        onError={() => setFailed(true)} /></a>;
+  }
+  if (type === 'video') {
+    return <video className="conv-media-video" src={src} controls preload="metadata"
+      onError={() => setFailed(true)} />;
+  }
+  if (type === 'audio') {
+    return <audio className="conv-media-audio" src={src} controls preload="metadata"
+      onError={() => setFailed(true)} />;
+  }
+  return <div className="conv-doc">
+    <span className="conv-doc-icon">▤</span>
+    <span className="conv-doc-main">
+      <b>{media.filename || 'Document'}</b>
+      <span>{media.mimeType || 'File'}</span>
+    </span>
+    <span className="conv-doc-actions">
+      <a href={src} target="_blank" rel="noreferrer">Open</a>
+      <a href={mediaUrl(phone, m, true)}>Download</a>
+    </span>
+  </div>;
+}
 const sourceLabel = (m) => m.direction === 'in' ? ''
   : m.source === 'auto' ? 'Auto reply · '
   : m.source === 'ask_awb' ? 'Ask AWB · ' : 'Agent · ';
@@ -90,10 +138,9 @@ export default function Conversations({ setNotice }) {
   return (
     <div className={'conv-wrap' + (selectedPhone ? ' has-selected' : '')}>
       <div className="conv-list card">
-        <div className="card-head"><h2>Conversations</h2>
+        <div className="card-head conv-list-head"><h2>Conversations</h2>
           <button className="btn ghost" onClick={() => loadList()}>↻ Refresh</button></div>
-        <p className="small">WhatsApp chats, last 30 messages per client. Visible to all team members.</p>
-        <input placeholder="Search name / phone / AWB..." value={q}
+        <input className="conv-search" placeholder="Search name / phone / AWB..." value={q}
           onChange={e => { setQ(e.target.value); loadList(e.target.value); }} />
         <div className="conv-items">
           {loading && <p className="small">Loading conversations...</p>}
@@ -105,12 +152,11 @@ export default function Conversations({ setNotice }) {
               <span className="avatar">{initials(c.name)}</span>
               <span className="conv-item-main">
                 <b>{c.name || 'WhatsApp Customer'}</b>
-                <span className="small">{c.phone}</span>
+                <span className="conv-phone">{c.phone}</span>
                 <span className="conv-preview">{c.lastMessagePreview || ''}</span>
-                {c.awbs?.length > 0 && <span className="small">AWB: {c.awbs.slice(0, 3).join(', ')}</span>}
               </span>
               <span className="conv-item-side">
-                <span className="small">{fmtTime(c.lastMessageAt)}</span>
+                <span className="conv-time">{fmtTime(c.lastMessageAt)}</span>
                 {c.unreadCount > 0 && <span className="conv-unread">{c.unreadCount}</span>}
               </span>
             </button>))}
@@ -128,9 +174,7 @@ export default function Conversations({ setNotice }) {
             <span className="avatar">{initials(conv.name)}</span>
             <div style={{ flex: 1 }}>
               <b>{conv.name || 'WhatsApp Customer'}</b>
-              <div className="small">{conv.phone}
-                {conv.awbs?.length ? ' · AWB: ' + conv.awbs.slice(0, 3).join(', ') : ''}
-                {' · Last '}{(conv.messages || []).length} messages</div>
+              <div className="small">{conv.phone}{' · Last '}{(conv.messages || []).length} messages</div>
             </div>
             <span className={'badge ' + (windowOpen ? 'open' : 'delivery-failed')}>
               {windowOpen ? 'Reply window open' : 'Template required'}
@@ -140,10 +184,13 @@ export default function Conversations({ setNotice }) {
             {(conv.messages || []).map((m, i) => (
               <div key={(m.id || 'm') + '-' + i}
                 className={'conv-bubble ' + (m.direction === 'out' ? 'out' : 'in')}>
-                <div className="conv-text">{m.text}</div>
+                {(m.media || ['image','document','video','audio','sticker'].includes(m.type)) &&
+                  <MediaBubble phone={conv.phone} m={m} />}
+                {m.text && !isPlaceholder(m) && <div className="conv-text">{m.text}</div>}
                 <div className="conv-meta">
                   {sourceLabel(m)}{fmtTime(m.at)}
-                  {m.direction === 'out' && <> · <span className={m.status === 'read' ? 'conv-read' : ''}>{ticks(m)}</span></>}
+                  {m.direction === 'out' && <> <span title={m.status || 'sent'}
+                    className={'conv-ticks' + (m.status === 'read' ? ' conv-read' : '')}>{ticks(m)}</span></>}
                   {m.ticketId ? ' · ' + m.ticketId : ''}
                 </div>
               </div>))}
@@ -160,7 +207,7 @@ export default function Conversations({ setNotice }) {
               onChange={e => setDraft(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
             <button className="btn primary" disabled={!windowOpen || busy || !draft.trim()} onClick={send}>
-              {busy ? 'Sending...' : 'Send'}
+              {busy ? '…' : '➤ Send'}
             </button>
           </div>
         </>}

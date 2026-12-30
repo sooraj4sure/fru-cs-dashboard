@@ -551,8 +551,11 @@ Inside Support queue > **Trash** filter, Admin/Manager see **Clear Trash**
 Trash. Active/ignored tickets are never touched. Agents cannot clear.
 
 ## WhatsApp Conversations tab (all logged-in users)
-Sidebar > **Conversations**: WhatsApp-style client list + chat bubbles,
-search by name/phone/AWB, unread counts, auto-refresh, mobile back button.
+Sidebar > **Conversations**: WhatsApp-style client list + chat bubbles
+(muted WhatsApp colours: beige chat, white incoming, light-green outgoing).
+List rows show only avatar, name, number, one-line last-message preview,
+time and unread badge (AWBs are searchable but not listed). Search by
+name/phone/AWB/filename, auto-refresh, mobile back button.
 Storage `whatsapp_conversations` keyed by phone, **last 30 messages per
 client** (older auto-removed from conversation storage only; ticket history
 untouched). Records incoming (including no-AWB pending), auto
@@ -566,6 +569,17 @@ customer's last message; outside it the box is disabled with
 WhatsApp ticket for that phone without changing ticket status, and is
 audited. APIs: `GET/POST /api/conversations` (login required),
 `POST /api/tickets/clear-trash` (admin/manager).
+Incoming image/document/video/audio/sticker media metadata (media ID, MIME,
+filename, caption, sha256) is stored on the conversation message. Chat
+bubbles show image/sticker preview (click for full), document card with
+Open/Download, and video/audio controls. Media bytes are fetched through
+authenticated `GET /api/conversations/media?phone=&messageId=` (add
+`&download=1` for attachment), which verifies the media belongs to that
+stored conversation, then uses the existing `WHATSAPP_ACCESS_TOKEN` against
+Graph `GET /v21.0/{mediaId}` — no new Meta credential/webhook needed.
+Private cache headers, 25 MB guard, clear expired/missing-token errors.
+Old backfilled media without a stored media ID shows a placeholder.
 
-Tests: `node --test tests/lot-conversations.test.mjs` (fake sender, temp
-file DB — no real WhatsApp/mail sent).
+Tests: `node --test tests/lot-conversations.test.mjs
+tests/conversation-media.test.mjs` (fake sender/Graph fetch, temp file DB —
+no real WhatsApp sent or downloaded).
