@@ -327,9 +327,16 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    movement 48h = Stuck; NDR status = NDR/Address; RTO = RTO/Return;
    lost/damaged/exception = Damage/Lost. One open proactive ticket per
    AWB+anomaly, assigned by the category-owner mapping, with a distinct
-   PROACTIVE / AWB WATCH tag and amber background in the queue. Nothing is
-   auto-sent to customers. Manager sees Resolved vs Unsolved proactive lists
-   inside AWB Master; agents solve them in the normal queue.
+   amber background. Nothing is auto-sent to customers. Manager sees
+   Resolved vs Unsolved proactive lists inside AWB Master. Active anomaly
+   tickets appear only in the separate sidebar **Proactive Ticket** section
+   (visible to all logged-in users; ticket visibility still follows
+   assignee/admin/manager/unassigned rules), never in Main Support Queue,
+   All, or generic work filters. Existing AWB Watch tickets move there
+   automatically by their proactive markers. Sent/Closed proactive tickets
+   appear in Sent/Closed Tickets; ignored/deleted follow Ignored/Trash.
+   Customer WhatsApp/email tickets never merge into proactive tickets, and
+   proactive dedupe happens only within proactive tickets.
 5. Rows without a service type default to C2C and use
    `DELHIVERY_API_TOKEN_C2C` (B2B/B2C rows use their own client tokens).
    Non-Delhivery vendors are stored but not auto-tracked until their API
@@ -616,7 +623,13 @@ Safety is enforced in code, not by Claude:
   unrelated chat stays only in the Conversations tab (full last-30 chat).
   Multi-AWB ambiguous asks which AWB; "all" handles each.
 - Siya replies use clean WhatsApp formatting (bold heading, one labelled
-  fact per line, no pipes/tables/sign-off). Full Hello greeting goes only
+  fact per line, no pipes/tables/sign-off). Delivered status shows
+  **Delivered On** date/time (IST, when scan/delivered date is available)
+  and never Current Location/Expected Delivery. Not-delivered status shows
+  Current Location when known plus Expected Delivery date, or
+  “Expected Delivery: Will be updated soon” when no date is known. The same
+  rule applies to multi-AWB status lists and Claude ticket drafts. Full
+  Hello greeting goes only
   on the first AI reply of the IST day per phone; later replies are on
   point, with only a brief Hello if the customer greets.
 - Ownership-mismatch tickets show red mismatch tags in queue/detail plus a

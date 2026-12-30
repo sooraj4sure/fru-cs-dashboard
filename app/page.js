@@ -4,6 +4,7 @@ import BookingForm from './booking-form';
 import AwbMaster from './awb-master';
 import Conversations from './conversations';
 import { classifyTicketLogEntry, filterTicketLogEntries, isOwnershipMismatchTag, ticketHasOwnershipMismatch } from '../lib/ticket-log';
+import { isProactiveTicket, ticketMatchesQueueFilter, ticketQueueCounts, PROACTIVE_TICKET_LABEL } from '../lib/ticket-sections';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -239,7 +240,6 @@ export default function Page() {
   }
   async function doLogout() { await fetch('/api/auth/logout', {method:'POST'}); setUser(null); setTickets([]); }
 
-  const selected = tickets.find(t=>t.id===selectedId && !t.ignoredAt) || tickets.find(t=>!t.deletedAt && !t.ignoredAt) || tickets.find(t=>!t.ignoredAt);
   const counts = useMemo(() => ({
     open: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && !['Closed','Sent'].includes(t.status)).length,
     waitAwb: tickets.filter(t=>!t.deletedAt && t.status==='Waiting for AWB').length,
@@ -249,9 +249,7 @@ export default function Page() {
     done: tickets.filter(t=>!t.deletedAt && ['Sent','Closed'].includes(t.status)).length,
     sent: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.status==='Sent').length,
     closed: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.status==='Closed').length,
-    main: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && (t.queueSection || 'main')==='main' && !['Closed','Sent'].includes(t.status)).length,
-    multiAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='multi-awb' && !['Closed','Sent'].includes(t.status)).length,
-    noAwb: tickets.filter(t=>!t.deletedAt && !t.ignoredAt && t.queueSection==='no-awb' && !['Closed','Sent'].includes(t.status)).length,
+    ...ticketQueueCounts(tickets),
   }), [tickets, user]);
 
 
@@ -277,23 +275,12 @@ export default function Page() {
       sparkDone: perDay(t => ['Sent','Closed'].includes(t.status)) };
   }, [tickets, users, user, whatsappEnabled]);
 
-  const visible = tickets.filter(t => {
-    if (filter==='Trash') { if(!t.deletedAt) return false; }
-    else if (t.deletedAt || t.ignoredAt) return false;
-    else if (filter==='Main Support Queue' && (t.queueSection || 'main') !== 'main') return false;
-    else if (filter==='Multi-AWB Queue' && t.queueSection !== 'multi-awb') return false;
-    else if (filter==='No-AWB Queue' && t.queueSection !== 'no-awb') return false;
-    else if (filter==='My Tasks' && t.assigneeId!==user?.id) return false;
-    else if (filter==='Unassigned' && t.assigneeId) return false;
-    else if (filter==='Waiting' && t.status!=='Waiting') return false;
-    else if (filter==='Waiting for AWB' && t.status!=='Waiting for AWB') return false;
-    else if (filter==='In Progress' && t.status!=='In Progress') return false;
-    else if (filter==='High' && t.priority!=='High') return false;
-    else if (filter==='Sent Tickets' && t.status!=='Sent') return false;
-    else if (filter==='Closed Tickets' && t.status!=='Closed') return false;
-    else if (!['Sent Tickets','Closed Tickets'].includes(filter) && ['Sent','Closed'].includes(t.status)) return false;
-    return JSON.stringify(t).toLowerCase().includes(query.toLowerCase());
-  });
+  const visible = tickets.filter(t =>
+    ticketMatchesQueueFilter(t, filter, user?.id) &&
+    JSON.stringify(t).toLowerCase().includes(query.toLowerCase()));
+  // Detail follows the current section, so a proactive ticket never remains
+  // displayed beside Main Support (and vice versa).
+  const selected = visible.find(t => t.id === selectedId) || visible[0] || null;
 
   async function patchTicket(t, body, msg) {
     const r = await fetch('/api/tickets', { method:'PATCH', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id, ...body}) });
@@ -521,9 +508,19 @@ export default function Page() {
   );
 
   const badgeClass = (t) => t.deletedAt ? 'badge done' : t.status==='Waiting for AWB' ? 'badge waitawb' : ['Sent','Closed'].includes(t.status) ? 'badge done' : 'badge open';
-  const tabs = [['queue','Main Support Queue','▦',counts.main],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['conversations','Conversations','✉',null],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
-  const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', sent:'Sent Tickets', closed:'Closed Tickets', conversations:'Conversations', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
-  const goTab = (k) => { setTab(['multi','noawb','sent','closed'].includes(k) ? 'queue' : k); setFilter(k === 'multi' ? 'Multi-AWB Queue' : k === 'noawb' ? 'No-AWB Queue' : k === 'sent' ? 'Sent Tickets' : k === 'closed' ? 'Closed Tickets' : k === 'queue' ? 'Main Support Queue' : filter); setSideOpen(false); };
+  const tabs = [['queue','Main Support Queue','▦',counts.main],['multi','Multi-AWB Queue','▦',counts.multiAwb],['noawb','No-AWB Queue','▦',counts.noAwb],['proactive','Proactive Ticket','⬢',counts.proactive],['sent','Sent Tickets','✓',counts.sent],['closed','Closed Tickets','▣',counts.closed],['conversations','Conversations','✉',null],['booking','Book Pickup','▣',null], ...(isAdminMgr ? [['awb','AWB Master','⬢',awbInfo?.unsolved||null],['bulk','Bulk Status','⬡',null]] : []), ...(isAdminMgr ? [['admin','Admin','⚙',counts.unassigned||null]] : []), ...(user.role==='admin' ? [['users','Users & Categories','◉',users.length||null]] : []), ...(isAdminMgr ? [['reports','Reports','▥',null]] : [])];
+  const tabTitle = { queue:'Main Support Queue', multi:'Multi-AWB Queue', noawb:'No-AWB Queue', proactive:'Proactive Ticket', sent:'Sent Tickets', closed:'Closed Tickets', conversations:'Conversations', booking:'Book Pickup', awb:'AWB Master', bulk:'Bulk Status Check', admin:'Admin', users:'Users & Categories', reports:'Reports' }[tab];
+  const goTab = (k) => {
+    const queueFilters = { queue:'Main Support Queue', multi:'Multi-AWB Queue',
+      noawb:'No-AWB Queue', proactive:PROACTIVE_TICKET_LABEL,
+      sent:'Sent Tickets', closed:'Closed Tickets' };
+    if (queueFilters[k]) {
+      setTab('queue'); setFilter(queueFilters[k]);
+      const first = tickets.find(t => ticketMatchesQueueFilter(t, queueFilters[k], user?.id));
+      if (first) setSelectedId(first.id);
+    } else setTab(k);
+    setSideOpen(false);
+  };
 
   return (
     <div className={'shell'+(sideCollapsed?' collapsed':'')}>
@@ -533,7 +530,7 @@ export default function Page() {
           <div><h1>FR U Logistics</h1><div className="sub">Ops Dashboard · {storage}</div></div></div>
         <div className="nav-label">Workspace</div>
         {tabs.map(([k,label,icon,count])=>(
-          <button key={k} className={'nav-item'+(((k==='queue'&&tab==='queue'&&filter==='Main Support Queue')||(k==='multi'&&filter==='Multi-AWB Queue')||(k==='noawb'&&filter==='No-AWB Queue')||(k==='sent'&&filter==='Sent Tickets')||(k==='closed'&&filter==='Closed Tickets')||(!['queue','multi','noawb','sent','closed'].includes(k)&&tab===k))?' active':'')} onClick={()=>goTab(k)} title={label}>
+          <button key={k} className={'nav-item'+(((k==='queue'&&tab==='queue'&&filter==='Main Support Queue')||(k==='multi'&&filter==='Multi-AWB Queue')||(k==='noawb'&&filter==='No-AWB Queue')||(k==='proactive'&&filter===PROACTIVE_TICKET_LABEL)||(k==='sent'&&filter==='Sent Tickets')||(k==='closed'&&filter==='Closed Tickets')||(!['queue','multi','noawb','proactive','sent','closed'].includes(k)&&tab===k))?' active':'')} onClick={()=>goTab(k)} title={label}>
             <span className="nav-icon">{icon}</span><span className="nav-text">{label}</span>
             {count!=null && <span className="nav-count">{count}</span>}</button>))}
         <div className="side-foot">
@@ -601,20 +598,20 @@ export default function Page() {
         </div>}
         <div className="layout">
           <div className="card">
-            <h2>Support queue <span className="small">({visible.length})</span></h2>
+            <h2>{filter===PROACTIVE_TICKET_LABEL ? 'Proactive Ticket' : 'Support queue'} <span className="small">({visible.length})</span></h2>
             {filter==='Trash' && isAdminMgr && <div className="trash-bar">
               <span className="small">{tickets.filter(t=>t.deletedAt).length} ticket(s) in Trash. Restore individually, or permanently delete all.</span>
               <button className="btn danger" disabled={busy || !tickets.some(t=>t.deletedAt)} onClick={clearTrash}>Clear Trash</button>
             </div>}
-            <div>{['All','Main Support Queue','Multi-AWB Queue','No-AWB Queue','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent Tickets','Closed Tickets',...(isAdminMgr?['Trash']:[])].map(f=>(
+            <div>{['All','Main Support Queue','Multi-AWB Queue','No-AWB Queue','Proactive Ticket','My Tasks','Unassigned','Waiting','Waiting for AWB','In Progress','High','Sent Tickets','Closed Tickets',...(isAdminMgr?['Trash']:[])].map(f=>(
               <button key={f} className={'chip'+(filter===f?' active':'')} onClick={()=>setFilter(f)}>{f}</button>))}</div>
             <div className="queue-list">
             {visible.length===0 && <p className="small">No tickets in this filter.</p>}
             {visible.map(t=>(
-              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')+((t.proactive||t.source==='AWB Watch')?' proactive':t.channel==='WhatsApp'?' whatsapp':'')} onClick={()=>setSelectedId(t.id)}>
+              <button key={t.id} className={'ticket'+(selected&&t.id===selected.id?' sel':'')+(isProactiveTicket(t)?' proactive':t.channel==='WhatsApp'?' whatsapp':'')} onClick={()=>setSelectedId(t.id)}>
                 <span className="avatar">{initials(t.client)}</span>
                 <span className="ticket-main"><b>{t.client}</b> · {t.awb} <span className="small">{timeAgo(t.createdAt)}</span><br/>
-                {(t.proactive||t.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH</span>}
+                {isProactiveTicket(t) && <span className="badge proactive-badge">Proactive Ticket</span>}
                 <span className={badgeClass(t)}>{t.deletedAt?'Deleted':t.status}</span>
                 <span className="badge">{t.category}{t.confidence!=null?' '+t.confidence+'%':''}</span>
                 {t.priority==='High' && <span className="badge high">High</span>}
@@ -632,7 +629,7 @@ export default function Page() {
           </div>
 
           {selected && (
-            <div className={'card detail'+((selected.proactive||selected.source==='AWB Watch')?' proactive-detail':selected.channel==='WhatsApp'?' whatsapp-detail':'')} key={selected.id}>
+            <div className={'card detail'+(isProactiveTicket(selected)?' proactive-detail':selected.channel==='WhatsApp'?' whatsapp-detail':'')} key={selected.id}>
               <div className="detail-head"><span className="avatar big">{initials(selected.client)}</span>
                 <div><h2>{selected.client} — {selected.awb}</h2><div className="small">{windowLeft(selected.replyWindowExpiresAt)} · Open {ageHours(selected.createdAt)}h</div></div></div>
               <div className="steps">{['Received','AI summary','Support reply','Sent'].map((label,i)=>(
@@ -640,7 +637,7 @@ export default function Page() {
                   <span className="step-dot">{stageOf(selected)>i+1||(selected.status==='Sent'&&i===3)?'✓':i+1}</span>{label}</div>))}</div>
               <div className="progress"><div className="progress-bar" style={{width:(stageOf(selected)/4*100)+'%'}}></div></div>
               {ticketHasOwnershipMismatch(selected) && <div className="mismatch-banner" role="alert">Ownership mismatch — customer is asking for another client’s AWB. Status was not shared.</div>}
-              {(selected.proactive||selected.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH{selected.anomalyType?' · '+selected.anomalyType.toUpperCase():''}</span>}
+              {isProactiveTicket(selected) && <span className="badge proactive-badge">Proactive Ticket{selected.anomalyType?' · '+selected.anomalyType.toUpperCase():''}</span>}
               <span className={badgeClass(selected)}>{selected.deletedAt?'Deleted':selected.status}</span>
               <span className="badge">{selected.category} {selected.confidence!=null?selected.confidence+'%':''}</span>
               {(selected.tags||[]).map(tag=><span key={tag} className={'badge'+(isOwnershipMismatchTag(tag)?' mismatch':'')}>{tag}</span>)}
@@ -670,7 +667,7 @@ export default function Page() {
               </div>
 
               <b>Customer real message</b><div className="msg">{selected.message}</div>
-              <b>{(selected.proactive||selected.source==='AWB Watch') ? 'Proactive alert summary' : 'AI summary — what support customer wants'}</b><div className="summary">{selected.summary||'Summary pending'}</div>
+              <b>{isProactiveTicket(selected) ? 'Proactive alert summary' : 'AI summary — what support customer wants'}</b><div className="summary">{selected.summary||'Summary pending'}</div>
               {selected.suggestedAction && <div className="summary"><b>Suggested action:</b> {selected.suggestedAction}</div>}
               {selected.pickup && <><hr/><b>Pickup booking details</b>
                 <span className="badge" style={{marginLeft:8}}>{selected.pickupStatus || 'Requested'}</span>

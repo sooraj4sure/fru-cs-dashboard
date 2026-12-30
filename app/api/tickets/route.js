@@ -5,12 +5,13 @@ import { list, get, update, addAudit, STORAGE_MODE } from '@/lib/db';
 import { canSeeTicket, resolveAssignee } from '@/lib/tickets';
 import { CATEGORIES, STATUSES, PARTNERS, SERVICE_TYPES } from '@/lib/constants';
 import { whatsappEnabled, ticketVisible } from '@/lib/features';
+import { normalizeTicketQueueSection, ticketQueueSection } from '@/lib/ticket-sections';
 
 export async function GET(req) {
   await ensureSeed();
   const user = await currentUser(req);
   if (!user) return NextResponse.json({ ok: false, error: 'Login required' }, { status: 401 });
-  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t) && ticketVisible(t) && !t.ignoredAt)
+  const tickets = (await list('tickets')).filter(t => canSeeTicket(user, t) && ticketVisible(t) && !t.ignoredAt).map(normalizeTicketQueueSection)
     .sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return NextResponse.json({ ok: true, tickets, storage: STORAGE_MODE, whatsappEnabled: whatsappEnabled() });
 }
@@ -24,7 +25,7 @@ export async function PATCH(req) {
   const isAdminMgr = ['admin','manager'].includes(user.role);
   if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || (ticket.ignoredAt && !isAdminMgr)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
   const now = new Date().toISOString();
-  const patch = { updatedAt: now };
+  const patch = { updatedAt: now, queueSection: ticketQueueSection(ticket) };
   const history = [...(ticket.history || [])];
   const log = (action, details='') => history.push({ at: now, actor: user.email, action, details });
   let auditAction = 'ticket-patch';
