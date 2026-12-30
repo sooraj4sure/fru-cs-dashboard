@@ -57,7 +57,8 @@ export async function POST(req) {
   }
   const now = new Date().toISOString();
   const isAskAwb = kind === 'ask_awb';
-  const agentEntry = { from: 'agent', text: message, at: now, messageId: outgoingMessageId || '' };
+  const ticketAwbs = [...new Set([ticket.awb, ...(ticket.awbs || [])].filter(a => a && a !== 'AWB pending'))];
+  const agentEntry = { from: 'agent', agentName: user.name || 'Agent', text: message, at: now, messageId: outgoingMessageId || '', ticketId: id, awb: ticketAwbs[0] || '', awbs: ticketAwbs, deliveryStatus: outgoingMessageId ? 'sent' : '' };
   const updated = await update('tickets', id, { status: isAskAwb ? ticket.status : 'Sent', sentMessage: message, updatedAt: now,
     messages: [...(ticket.messages || []), agentEntry],
     conversationLog: [...(ticket.conversationLog || ticket.messages || []), agentEntry],
@@ -67,7 +68,7 @@ export async function POST(req) {
   if (ticket.channel === 'WhatsApp' && ['meta-whatsapp-sent','chatomatic-whatsapp-sent'].includes(mode)) {
     try { await recordConversationMessage({ phone: ticket.phone, name: ticket.client,
       direction: 'out', text: message, at: now, messageId: outgoingMessageId || '',
-      status: 'sent', ticketId: id, source: kind === 'ask_awb' ? 'ask_awb' : 'agent',
+      status: 'sent', ticketId: id, awbs: ticketAwbs, source: kind === 'ask_awb' ? 'ask_awb' : 'agent',
       countUnread: false });
     // Human takeover: manual ticket reply pauses AI for this chat 12h.
     try { await pauseConversationAi(ticket.phone, { user }); } catch {}

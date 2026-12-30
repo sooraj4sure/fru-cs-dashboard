@@ -86,7 +86,9 @@ test('authorized status: tracked, Resolved by Siya AI tag, ticket stays open, lo
   const phone='919111111111';
   const r = await handleIncoming(wa(phone,'AWB 36170000000101 status batao','ai.2'),
     'WhatsApp', opts(T('2026-12-30T10:05:00+05:30')));
-  assert.match(r.aiReply.text, /In Transit/);
+  assert.match(r.aiReply.text, /\*Shipment Status Update\*/);
+  assert.match(r.aiReply.text, /AWB: 36170000000101\nCourier: Delhivery\nStatus: In Transit\nCurrent Location: Delhi Hub/);
+  assert.doesNotMatch(r.aiReply.text, /\||Hello/);
   assert.equal(r.resolvedBySiyaAi, true);
   const t = await get('tickets', r.ticketId);
   assert.notEqual(t.status, 'Closed');
@@ -110,6 +112,8 @@ test('mismatch: no leak, no tracking, internal ticket names both clients', async
   assert.doesNotMatch(r.aiReply.text, /XYZ|In Transit|Delhi/);
   const t = await get('tickets', r.ticketId);
   assert.match(t.summary, /ABC Traders is asking AWB details of XYZ Exports/);
+  assert.ok(t.tags.includes('Ownership mismatch'));
+  assert.ok(t.tags.some(x => /ABC Traders asking XYZ Exports AWB/.test(x)));
 });
 
 test('not in master: forwarded only, no internal reveal', async () => {
@@ -138,7 +142,7 @@ test('Blue Dart authorized uses fresh master status without courier API', async 
   const phone='919111111111'; const before=trackerCalls.length;
   const r = await handleIncoming(wa(phone,'Blue Dart AWB 58170000001 status','ai.8'),
     'WhatsApp', opts(T('2026-12-30T10:11:00+05:30')));
-  assert.match(r.aiReply.text, /Out For Delivery/);
+  assert.match(r.aiReply.text, /Out for Delivery/);
   assert.equal(trackerCalls.length, before);
 });
 
@@ -219,4 +223,47 @@ test('token aggregation by client/chat/ticket/period/untagged', async () => {
     { at:'2026-12-01T05:00:00.000Z', phone:'2', clientTag:'', ticketId:'T2', inputTokens:20, outputTokens:5, totalTokens:25 },
   ], { period:'today', now:T('2026-12-30T12:00:00+05:30') });
   assert.equal(agg.totals.totalTokens, 15);
+});
+
+
+test('greeting once/day: first full, subsequent none, customer greet brief, next day full', async () => {
+  const phone='919555555555';
+  await recordConversationMessage({ phone, name:'Greet Rep', direction:'in', text:'seed',
+    messageId:'greet.seed', at:new Date(T('2026-12-30T09:00:00+05:30')).toISOString() });
+  await setConversationClientTag(phone,'ABC Traders',mgr);
+  const first = await handleIncoming(wa(phone,'AWB 36170000000101 status','greet.1','Greet Rep'),
+    'WhatsApp', opts(T('2026-12-30T11:00:00+05:30')));
+  assert.match(first.aiReply.text, /^Hello, thank you for contacting FR U Logistics\.\n\n\*Shipment Status Update\*/);
+  const second = await handleIncoming(wa(phone,'36170000000101 update please','greet.2','Greet Rep'),
+    'WhatsApp', opts(T('2026-12-30T11:05:00+05:30')));
+  assert.doesNotMatch(second.aiReply.text, /Hello|thank you for contacting/i);
+  const greeted = await handleIncoming(wa(phone,'Hello, 36170000000101 status please','greet.3','Greet Rep'),
+    'WhatsApp', opts(T('2026-12-30T11:10:00+05:30')));
+  assert.match(greeted.aiReply.text, /^Hello\.\n\n\*Shipment Status Update\*/);
+  assert.doesNotMatch(greeted.aiReply.text, /thank you for contacting/i);
+  const nextDay = await handleIncoming(wa(phone,'36170000000101 status please','greet.4','Greet Rep'),
+    'WhatsApp', opts(T('2026-12-31T09:00:00+05:30')));
+  assert.match(nextDay.aiReply.text, /^Hello, thank you for contacting FR U Logistics\./);
+});
+
+test('multi-AWB ticket logs separated by AWB linkage/filter', async () => {
+  const { filterTicketLogEntries } = await import('../lib/ticket-log.js');
+  const phone='919111111111';
+  const a = await handleIncoming(wa(phone,'AWB 36170000000101 only update','log.1'),
+    'WhatsApp', opts(T('2026-12-30T12:00:00+05:30')));
+  const b = await handleIncoming(wa(phone,'AWB 36170000000102 only update','log.2'),
+    'WhatsApp', opts(T('2026-12-30T12:01:00+05:30')));
+  assert.notEqual(a.ticketId, b.ticketId);
+  const ta = await get('tickets', a.ticketId);
+  const tb = await get('tickets', b.ticketId);
+  const logA = filterTicketLogEntries(ta);
+  const logB = filterTicketLogEntries(tb);
+  assert.ok(logA.some(m => /36170000000101 only update/.test(m.text)));
+  assert.ok(!logA.some(m => /36170000000102 only update/.test(m.text)));
+  assert.ok(!logA.some(m => m.from === 'siya-ai' && /AWB: 36170000000102/.test(m.text) &&
+    !/AWB: 36170000000101/.test(m.text)));
+  assert.ok(logB.some(m => /36170000000102 only update/.test(m.text)));
+  assert.ok(!logB.some(m => /36170000000101 only update/.test(m.text)));
+  assert.ok(logA.every(m => !(m.awbs?.length === 1 && m.awbs[0] === '36170000000102')));
+  assert.ok(logB.every(m => !(m.awbs?.length === 1 && m.awbs[0] === '36170000000101')));
 });

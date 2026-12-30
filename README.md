@@ -611,8 +611,16 @@ Safety is enforced in code, not by Claude:
   Blue Dart uses fresh AWB Master/agent status; stale/no status says
   checking/forwarded and re-queues the Blue Dart agent.
 - Every AWB gets a separate ticket (same open customer+AWB updates, no
-  duplicate), with full client/AI/agent conversation log until manually
-  closed. Multi-AWB ambiguous asks which AWB; "all" handles each.
+  duplicate), with only that AWB's conversation log until manually closed:
+  customer left, Siya AI/agent right, system events centred. Other-AWB and
+  unrelated chat stays only in the Conversations tab (full last-30 chat).
+  Multi-AWB ambiguous asks which AWB; "all" handles each.
+- Siya replies use clean WhatsApp formatting (bold heading, one labelled
+  fact per line, no pipes/tables/sign-off). Full Hello greeting goes only
+  on the first AI reply of the IST day per phone; later replies are on
+  point, with only a brief Hello if the customer greets.
+- Ownership-mismatch tickets show red mismatch tags in queue/detail plus a
+  red warning banner in ticket detail.
 - Status-only AI resolution adds **Resolved by Siya AI** tag; ticket stays
   open for manual close. COD/refund/damage/lost/address change/cancel/
   angry/legal/billing/price/pickup changes escalate to team. AI answers

@@ -128,7 +128,7 @@ test('incoming no-AWB pending + auto ask recorded; later AWB + noted recorded', 
   conv = await getConversation(phone);
   assert.equal(conv.messages.length, 4);
   assert.equal(conv.messages[2].ticketId, r2.ticketId);
-  assert.match(conv.messages[3].text, /^Noted 36170000000041\./);
+  assert.match(conv.messages[3].text, /^\*Request Noted\*\n\nAWB: 36170000000041/);
   assert.ok(conv.awbs.includes('36170000000041'));
   // search by AWB / phone / name
   assert.ok((await listConversations({ q: '36170000000041' })).some(c => c.phone === phone));

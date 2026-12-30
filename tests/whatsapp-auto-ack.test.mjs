@@ -46,7 +46,7 @@ test('first with AWB: ticket + greeting; same AWB repeat no spam; new AWB noted 
   const r1 = await handleIncoming(wa(phone, 'Hi delay AWB 36170000000001', 'wamid.1'),
     'WhatsApp', opts(T('2026-12-29T10:00:00+05:30')));
   assert.ok(r1.ticketId);
-  assert.match(sent.at(-1).message, /^Hello, thank you for contacting FR U Logistics\. Noted your AWB 36170000000001\./);
+  assert.match(sent.at(-1).message, /^Hello, thank you for contacting FR U Logistics\.\n\n\*Request Noted\*\n\nAWB: 36170000000001/);
   const before = sent.length;
   const r2 = await handleIncoming(wa(phone, 'please check 36170000000001 again', 'wamid.2'),
     'WhatsApp', opts(T('2026-12-29T11:00:00+05:30')));
@@ -56,7 +56,7 @@ test('first with AWB: ticket + greeting; same AWB repeat no spam; new AWB noted 
     'WhatsApp', opts(T('2026-12-29T12:00:00+05:30')));
   assert.ok(r3.ticketId);
   assert.equal(sent.at(-1).message,
-    'Noted 15400000000002. We will resolve this as soon as possible and update you.');
+    '*Request Noted*\n\nAWB: 15400000000002\n\nWe will resolve this as soon as possible and update you.');
   // duplicate webhook: no ticket, no auto
   const dup = await handleIncoming(wa(phone, 'also 15400000000002 delayed', 'wamid.3'),
     'WhatsApp', opts(T('2026-12-29T12:01:00+05:30')));
@@ -80,7 +80,7 @@ test('first no AWB: ask + no ticket; later AWB creates ticket with pending conte
   const r3 = await handleIncoming(wa(phone, 'AWB 36170000000009 not delivered', 'wamid.12'),
     'WhatsApp', opts(T('2026-12-29T09:10:00+05:30')));
   assert.ok(r3.ticketId);
-  assert.match(sent.at(-1).message, /^Noted 36170000000009\./);
+  assert.match(sent.at(-1).message, /^\*Request Noted\*\n\nAWB: 36170000000009/);
   const ticket = (await list('tickets')).find(t => t.id === r3.ticketId);
   assert.ok(ticket.messages.some(m => m.text === 'Hello good morning'));
   assert.ok(ticket.messages.some(m => m.text === 'my parcel is late'));
@@ -99,7 +99,7 @@ test('multi-AWB first message: multi queue + greeting lists all', async () => {
   const r = await handleIncoming(wa(phone, '36170000000021 and 36170000000022 delayed', 'wamid.20'),
     'WhatsApp', opts(T('2026-12-29T10:00:00+05:30')));
   assert.equal(r.queueSection, 'multi-awb');
-  assert.match(sent.at(-1).message, /Noted your AWBs 36170000000021 and 36170000000022\./);
+  assert.match(sent.at(-1).message, /AWBs: 36170000000021 and 36170000000022/);
 });
 
 test('media caption without AWB: pending, ask once', async () => {

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import BookingForm from './booking-form';
 import AwbMaster from './awb-master';
 import Conversations from './conversations';
+import { classifyTicketLogEntry, filterTicketLogEntries, isOwnershipMismatchTag, ticketHasOwnershipMismatch } from '../lib/ticket-log';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -116,6 +117,42 @@ const deliveryBadge = (t) => {
   const [label, cls] = map[t.deliveryStatus] || [t.deliveryStatus, 'badge'];
   return <span className={cls} title={t.deliveryStatus==='failed' ? (t.deliveryError||'Delivery failed') : ('WhatsApp ' + t.deliveryStatus + (t.deliveryStatusAt ? ' · ' + new Date(t.deliveryStatusAt).toLocaleString() : ''))}>{label}{t.deliveryStatus==='failed' && t.deliveryError ? ': ' + t.deliveryError : ''}</span>;
 };
+
+function WhatsAppFormattedText({ text }) {
+  const parts = String(text || '').split(/(\*[^*\n]+\*)/g);
+  return <>{parts.map((part, i) => part.startsWith('*') && part.endsWith('*') && part.length > 2
+    ? <b key={i}>{part.slice(1, -1)}</b> : <span key={i}>{part}</span>)}</>;
+}
+function TicketConversationLog({ ticket }) {
+  const entries = filterTicketLogEntries(ticket);
+  if (!entries.length) return null;
+  const target = ticket.awb && ticket.awb !== 'AWB pending' ? ticket.awb : '';
+  return (<div className="ticket-log-wrap">
+    <b>Conversation log{target ? ` — AWB ${target} only` : ' — this query only'}</b>
+    <div className="ticket-log" aria-label="Ticket conversation log">
+      {entries.map((m, i) => {
+        const meta = classifyTicketLogEntry(m, ticket);
+        const delivery = m.deliveryStatus || m.status ||
+          (m.messageId && ticket.outgoingMessageId === m.messageId ? ticket.deliveryStatus : '');
+        if (meta.kind === 'system') return (
+          <div className="ticket-log-system" key={m.messageId || i}>
+            <span>{m.text}{m.at ? ` · ${fmtDateTime(m.at)}` : ''}</span>
+          </div>);
+        return (
+          <div className={'ticket-log-row ' + meta.side} key={m.messageId || i}>
+            <div className={'ticket-log-bubble ' + meta.kind}>
+              <div className="ticket-log-label">{meta.label}</div>
+              <div className="ticket-log-text"><WhatsAppFormattedText text={m.text || m.media?.caption || `[${m.messageType || 'media'} message]`} /></div>
+              <div className="ticket-log-meta">
+                {m.at ? fmtDateTime(m.at) : ''}
+                {meta.side === 'right' && delivery ? ` · ${delivery}${delivery === 'read' ? ' ✓✓' : delivery === 'delivered' ? ' ✓✓' : delivery === 'sent' ? ' ✓' : ''}` : ''}
+              </div>
+            </div>
+          </div>);
+      })}
+    </div>
+  </div>);
+}
 
 export default function Page() {
   const [user, setUser] = useState(null);
@@ -583,6 +620,7 @@ export default function Page() {
                 {t.priority==='High' && <span className="badge high">High</span>}
                 <span className="badge">{t.channel}</span>
                 {t.clientTag && <span className="badge open">Client: {t.clientTag}</span>}
+                {(t.tags||[]).filter(isOwnershipMismatchTag).map(tag=><span key={tag} className="badge mismatch">{tag}</span>)}
                 {t.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
                 <span className="badge">{t.serviceType||'C2C'}</span>
                 {whatsappEnabled && deliveryBadge(t)}
@@ -601,10 +639,11 @@ export default function Page() {
                 <div key={label} className={'step'+(stageOf(selected)>i?' done':'')+(stageOf(selected)===i+1?' current':'')}>
                   <span className="step-dot">{stageOf(selected)>i+1||(selected.status==='Sent'&&i===3)?'✓':i+1}</span>{label}</div>))}</div>
               <div className="progress"><div className="progress-bar" style={{width:(stageOf(selected)/4*100)+'%'}}></div></div>
+              {ticketHasOwnershipMismatch(selected) && <div className="mismatch-banner" role="alert">Ownership mismatch — customer is asking for another client’s AWB. Status was not shared.</div>}
               {(selected.proactive||selected.source==='AWB Watch') && <span className="badge proactive-badge">PROACTIVE · AWB WATCH{selected.anomalyType?' · '+selected.anomalyType.toUpperCase():''}</span>}
               <span className={badgeClass(selected)}>{selected.deletedAt?'Deleted':selected.status}</span>
               <span className="badge">{selected.category} {selected.confidence!=null?selected.confidence+'%':''}</span>
-              {(selected.tags||[]).map(tag=><span key={tag} className="badge">{tag}</span>)}
+              {(selected.tags||[]).map(tag=><span key={tag} className={'badge'+(isOwnershipMismatchTag(tag)?' mismatch':'')}>{tag}</span>)}
               {selected.priority==='High' && <span className="badge high">High priority</span>}
               <span className="badge">{selected.channel}</span>
               <span className="badge">{selected.serviceType||'C2C'}</span>
@@ -649,7 +688,7 @@ export default function Page() {
                 {selected.pickupStatus!=='Arranged' && selected.status!=='Closed' &&
                   <button className="btn primary" onClick={()=>patchTicket(selected,{pickupArranged:true},'Pickup marked arranged.')}>Pickup Arranged</button>}
               </>}
-              {selected.messages?.length>1 && <><b>Full chat</b>{selected.messages.map((m,i)=><div className="msg" key={i}>{m.text}</div>)}</>}
+              <TicketConversationLog ticket={selected} />
 
               <hr/><b>Shipment status{(selected.awbs?.length>1) ? ' — all ' + selected.awbs.length + ' AWBs' : ''}</b>
               {(selected.shipments?.length>1) ? <div className="summary" style={{overflowX:'auto'}}>
@@ -729,7 +768,7 @@ export default function Page() {
         </div>
 
         <div className="card"><h2>WhatsApp Siya AI automation</h2>
-          <p className="small">24/7 custom Claude replies for all WhatsApp chats. Status is shared only when the chat client tag matches the AWB Master file client for that AWB. Untagged/mismatch/not-in-master AWBs are forwarded to the team without status. Every AWB gets its own ticket with full conversation log. Status-only AI resolution adds <b>Resolved by Siya AI</b> tag and does not close the ticket. When AI is ON it replaces the auto-greeting gate, so customers get one reply only.</p>
+          <p className="small">24/7 custom Claude replies for all WhatsApp chats. Status is shared only when the chat client tag matches the AWB Master file client for that AWB. Untagged/mismatch/not-in-master AWBs are forwarded to the team without status. Every AWB gets its own ticket with only that AWB’s conversation log. Status-only AI resolution adds <b>Resolved by Siya AI</b> tag and does not close the ticket. When AI is ON it replaces the auto-greeting gate, so customers get one reply only.</p>
           <label className="small"><input type="checkbox" checked={Boolean(whatsappAi.enabled)} disabled={busy || user.role!=='admin'}
             onChange={e=>saveWhatsappAi(e.target.checked)} /> Enabled (Admin master switch)</label>
           {user.role!=='admin' && <span className="small"> Admin only to change.</span>}
