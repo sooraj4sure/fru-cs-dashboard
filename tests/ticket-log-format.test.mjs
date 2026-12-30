@@ -26,11 +26,13 @@ test('status formatting: clean WhatsApp lines, humanized status/location, no pip
 });
 
 test('all fallback kinds are formatted; Claude pipe/markdown reply reformatted', () => {
-  for (const kind of ['askAwb', 'askCompany', 'forwarded', 'outside']) {
+  // Conversational turns have no robotic heading; formal forwarded does.
+  for (const kind of ['askAwb', 'askCompany', 'outside', 'askQuery', 'askAnotherQuery']) {
     const text = fallbackText('english', kind);
-    assert.match(text, /^\*[^*]+\*\n\n/);
+    assert.doesNotMatch(text, /^\*[^*]+\*/);
     assert.doesNotMatch(text, /\|/);
   }
+  assert.match(fallbackText('english', 'forwarded'), /^\*Request Forwarded\*\n\n/);
   assert.match(fallbackText('english', 'which', ['111', '222']), /• 111\n• 222/);
   const messy = '**Current status**\nAWB 154015660001373 | Courier: Xpressbees | Status: Return to Origin InTransit | Location: Hyderabad, TELANGANA\nPlease let me know. - FR U Logistics';
   const clean = formatWhatsAppReply(messy, { greetingMode: 'none' });

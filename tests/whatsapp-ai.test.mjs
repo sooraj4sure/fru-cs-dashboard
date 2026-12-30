@@ -233,13 +233,13 @@ test('greeting once/day: first full, subsequent none, customer greet brief, next
   await setConversationClientTag(phone,'ABC Traders',mgr);
   const first = await handleIncoming(wa(phone,'AWB 36170000000101 status','greet.1','Greet Rep'),
     'WhatsApp', opts(T('2026-12-30T11:00:00+05:30')));
-  assert.match(first.aiReply.text, /^Hello, thank you for contacting FR U Logistics\.\n\n\*Shipment Status Update\*/);
+  assert.match(first.aiReply.text, /^Hello, thank you for contacting FR U Logistics\.\n\nSure, here is the latest update\.\n\n\*Shipment Status Update\*/);
   const second = await handleIncoming(wa(phone,'36170000000101 update please','greet.2','Greet Rep'),
     'WhatsApp', opts(T('2026-12-30T11:05:00+05:30')));
   assert.doesNotMatch(second.aiReply.text, /Hello|thank you for contacting/i);
   const greeted = await handleIncoming(wa(phone,'Hello, 36170000000101 status please','greet.3','Greet Rep'),
     'WhatsApp', opts(T('2026-12-30T11:10:00+05:30')));
-  assert.match(greeted.aiReply.text, /^Hello\.\n\n\*Shipment Status Update\*/);
+  assert.match(greeted.aiReply.text, /^Hello\.\n\nSure, here is the latest update\.\n\n\*Shipment Status Update\*/);
   assert.doesNotMatch(greeted.aiReply.text, /thank you for contacting/i);
   const nextDay = await handleIncoming(wa(phone,'36170000000101 status please','greet.4','Greet Rep'),
     'WhatsApp', opts(T('2026-12-31T09:00:00+05:30')));
@@ -266,4 +266,99 @@ test('multi-AWB ticket logs separated by AWB linkage/filter', async () => {
   assert.ok(!logB.some(m => /36170000000101 only update/.test(m.text)));
   assert.ok(logA.every(m => !(m.awbs?.length === 1 && m.awbs[0] === '36170000000102')));
   assert.ok(logB.every(m => !(m.awbs?.length === 1 && m.awbs[0] === '36170000000101')));
+});
+
+
+test('human flow: another query asks query first, then delay asks AWB, then AWB status', async () => {
+  const phone='919666666666';
+  await recordConversationMessage({ phone, name:'Human Rep', direction:'in', text:'seed',
+    messageId:'human.seed', at:new Date(T('2026-12-30T13:00:00+05:30')).toISOString() });
+  await setConversationClientTag(phone,'ABC Traders',mgr);
+  const ticketsBefore = (await list('tickets')).filter(t=>t.phone===phone).length;
+  const a = await handleIncoming(wa(phone,'yes i do have another query','human.1','Human Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:01:00+05:30')));
+  assert.equal(a.action, 'whatsapp_ai_clarify_query');
+  assert.match(a.aiReply.text, /Sure, please tell me your other query\./);
+  assert.doesNotMatch(a.aiReply.text, /AWB Needed|share your AWB/i);
+  assert.equal(a.ticketIds.length, 0);
+  assert.equal((await list('tickets')).filter(t=>t.phone===phone).length, ticketsBefore);
+  assert.equal((await getConversation(phone)).pendingAiClarification.type, 'awaiting_query');
+  const b = await handleIncoming(wa(phone,'my parcel is delayed','human.2','Human Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:02:00+05:30')));
+  assert.match(b.aiReply.text, /^I understand, this delay must be frustrating\.\n\nPlease share your AWB/);
+  assert.ok(b.ticketId);
+  assert.equal((await getConversation(phone)).pendingAiClarification, null);
+  const c = await handleIncoming(wa(phone,'36170000000101','human.3','Human Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:03:00+05:30')));
+  assert.match(c.aiReply.text, /Sure, here is the latest update\.\n\n\*Shipment Status Update\*/);
+  assert.match(c.aiReply.text, /Status: In Transit/);
+});
+
+test('acknowledgement-first across thanks, pickup, angry, not-received, damage, outside', async () => {
+  const phone='919777777777';
+  await recordConversationMessage({ phone, name:'Ack Rep', direction:'in', text:'seed',
+    messageId:'ack.seed', at:new Date(T('2026-12-30T13:10:00+05:30')).toISOString() });
+  await setConversationClientTag(phone,'ABC Traders',mgr);
+  const thanks = await handleIncoming(wa(phone,'thank you','ack.1','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:11:00+05:30')));
+  assert.match(thanks.aiReply.text, /You're welcome\. Let me know if you need anything else\./);
+  assert.equal(thanks.ticketIds.length, 0);
+  const pickup = await handleIncoming(wa(phone,'I want a pickup tomorrow','ack.2','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:12:00+05:30')));
+  assert.match(pickup.aiReply.text, /^Sure, I can help with your pickup request\.\n\nPlease share your company name, pickup city\/pincode/);
+  const angry = await handleIncoming(wa(phone,'I am very angry, worst service','ack.3','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:13:00+05:30')));
+  assert.match(angry.aiReply.text, /^I'm really sorry for this experience\. I understand your frustration\./);
+  assert.match(angry.aiReply.text, /forwarded/);
+  const nr = await handleIncoming(wa(phone,'It shows delivered but not received','ack.4','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:14:00+05:30')));
+  assert.match(nr.aiReply.text, /^I'm sorry to hear that\. I understand this is worrying\./);
+  assert.match(nr.aiReply.text, /share your AWB/);
+  const dmg = await handleIncoming(wa(phone,'one more thing','ack.5','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:15:00+05:30')));
+  assert.match(dmg.aiReply.text, /tell me your other query/);
+  const dmg2 = await handleIncoming(wa(phone,'my parcel is damaged','ack.6','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:16:00+05:30')));
+  assert.match(dmg2.aiReply.text, /^I'm sorry to hear about this issue\./);
+  assert.match(dmg2.aiReply.text, /photo\/details|forwarded/);
+  const outside = await handleIncoming(wa(phone,'what is the weather today?','ack.7','Ack Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:17:00+05:30')));
+  assert.match(outside.aiReply.text, /^I understand, but I can help only with FR U/);
+  assert.equal(outside.ticketIds.length, 0);
+});
+
+test('Hindi/Hinglish vague follow-ups ask query, not AWB', async () => {
+  const phone='919888888888';
+  await recordConversationMessage({ phone, name:'Lang Rep', direction:'in', text:'seed',
+    messageId:'lang.seed', at:new Date(T('2026-12-30T13:20:00+05:30')).toISOString() });
+  await setConversationClientTag(phone,'ABC Traders',mgr);
+  const h = await handleIncoming(wa(phone,'ek aur query hai','lang.1','Lang Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:21:00+05:30')));
+  assert.match(h.aiReply.text, /Bilkul, please apni dusri query batayein\./);
+  assert.doesNotMatch(h.aiReply.text, /AWB/);
+  const hi = await handleIncoming(wa(phone,'मुझे मदद चाहिए','lang.2','Lang Rep'),
+    'WhatsApp', opts(T('2026-12-30T13:22:00+05:30')));
+  assert.match(hi.aiReply.text, /बिल्कुल, कृपया अपना प्रश्न बताएं।/);
+  assert.doesNotMatch(hi.aiReply.text, /AWB/);
+});
+
+test('Claude bad replies repaired: premature AWB rejected, direct AWB gets acknowledgement', async () => {
+  const phone='919999999999';
+  await recordConversationMessage({ phone, name:'Bad Claude', direction:'in', text:'seed',
+    messageId:'bad.seed', at:new Date(T('2026-12-30T13:30:00+05:30')).toISOString() });
+  await setConversationClientTag(phone,'ABC Traders',mgr);
+  const badCaller = async () => ({ success:true, model:'fake-claude',
+    text: JSON.stringify({ reply:'*AWB Needed*\n\nPlease share your AWB / tracking number so I can check your shipment.',
+      intent:'ask_awb', confidence:90 }),
+    usage:{ inputTokens:10, outputTokens:10 } });
+  const a = await handleIncoming(wa(phone,'yes i do have another query','bad.1','Bad Claude'),
+    'WhatsApp', opts(T('2026-12-30T13:31:00+05:30'), { claudeCaller: badCaller }));
+  // Repaired deterministically (premature AWB request replaced), not sent as-is.
+  assert.match(a.aiReply.text, /Sure, please tell me your other query\./);
+  assert.doesNotMatch(a.aiReply.text, /AWB Needed|share your AWB/i);
+  assert.equal(a.ticketIds.length, 0);
+  const b = await handleIncoming(wa(phone,'my parcel is delayed','bad.2','Bad Claude'),
+    'WhatsApp', opts(T('2026-12-30T13:32:00+05:30'), { claudeCaller: badCaller }));
+  assert.match(b.aiReply.text, /^I understand, this delay must be frustrating\./);
+  assert.match(b.aiReply.text, /share your AWB/i);
 });

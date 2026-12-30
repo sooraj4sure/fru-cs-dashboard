@@ -622,6 +622,19 @@ Safety is enforced in code, not by Claude:
   customer left, Siya AI/agent right, system events centred. Other-AWB and
   unrelated chat stays only in the Conversations tab (full last-30 chat).
   Multi-AWB ambiguous asks which AWB; "all" handles each.
+- Siya talks acknowledgement-first like a human: she first acknowledges
+  the customer's intent/emotion/context in one short natural line, then
+  answers or asks the next needed detail. Vague follow-ups ("another
+  query", "one more thing", "yes", "I need help") get "Sure, please tell
+  me your query" — no AWB demand and no ticket until the customer says
+  what the query is; AWB is asked only for shipment/status/complaint
+  queries. Delay, delivered-not-received, damage, pickup, payment,
+  billing, angry and thank-you messages each get a contextual
+  acknowledgement before the next step/escalation. Conversational turns
+  have no robotic headings; headings are only for status/escalation
+  formal updates. Claude replies that jump straight to AWB/status are
+  deterministically repaired with an acknowledgement (premature AWB
+  requests on vague follow-ups are replaced with ask-query).
 - Siya replies use clean WhatsApp formatting (bold heading, one labelled
   fact per line, no pipes/tables/sign-off). Delivered status shows
   **Delivered On** date/time (IST, when scan/delivered date is available)
