@@ -7,6 +7,7 @@ import { ticketVisible } from '@/lib/features';
 import { sendMail, smtpConfigured } from '@/lib/mailer';
 import { sendWhatsAppText } from '@/lib/whatsapp';
 import { recordConversationMessage } from '@/lib/conversations';
+import { outgoingSenderLabel } from '@/lib/sender-label';
 export async function POST(req) {
   await ensureSeed();
   const user = await currentUser(req);
@@ -58,7 +59,7 @@ export async function POST(req) {
   const now = new Date().toISOString();
   const isAskAwb = kind === 'ask_awb';
   const ticketAwbs = [...new Set([ticket.awb, ...(ticket.awbs || [])].filter(a => a && a !== 'AWB pending'))];
-  const agentEntry = { from: 'agent', agentName: user.name || 'Agent', text: message, at: now, messageId: outgoingMessageId || '', ticketId: id, awb: ticketAwbs[0] || '', awbs: ticketAwbs, deliveryStatus: outgoingMessageId ? 'sent' : '' };
+  const agentEntry = { from: 'agent', agentName: user.name || 'Agent', senderName: user.name || 'Agent', senderLabel: outgoingSenderLabel({ direction:'out', source:'agent', agentName:user.name }), text: message, at: now, messageId: outgoingMessageId || '', ticketId: id, awb: ticketAwbs[0] || '', awbs: ticketAwbs, deliveryStatus: outgoingMessageId ? 'sent' : '' };
   const updated = await update('tickets', id, { status: isAskAwb ? ticket.status : 'Sent', sentMessage: message, updatedAt: now,
     messages: [...(ticket.messages || []), agentEntry],
     conversationLog: [...(ticket.conversationLog || ticket.messages || []), agentEntry],
@@ -69,11 +70,12 @@ export async function POST(req) {
     try { await recordConversationMessage({ phone: ticket.phone, name: ticket.client,
       direction: 'out', text: message, at: now, messageId: outgoingMessageId || '',
       status: 'sent', ticketId: id, awbs: ticketAwbs, source: kind === 'ask_awb' ? 'ask_awb' : 'agent',
-      countUnread: false });
+      agentName: user.name || 'Agent', senderName: user.name || 'Agent', countUnread: false });
     // Manual ticket replies do not pause Siya AI; both human and AI can
     // send unless a user explicitly clicks Pause AI / Take over.
   } catch {}
   }
-  await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id, mode);
+  await addAudit(user, kind === 'ask_awb' ? 'ask-awb-sent' : 'reply-sent', id,
+    `Agent: ${user.name || 'Agent'} (${user.email || 'unknown'}) · ${mode}: ${String(message).slice(0, 120)}`);
   return NextResponse.json({ ok: true, mode, ticket: updated });
 }

@@ -4,6 +4,7 @@ import {
   WHATSAPP_SEND_ACCEPT, validateWhatsAppSendFile, validateWhatsAppCaption,
   formatFileSize,
 } from '../lib/whatsapp-media-allowlist';
+import { outgoingSenderLabel, senderKind } from '../lib/sender-label';
 
 const initials = (name = '?') => String(name).split(' ').filter(Boolean).slice(0, 2)
   .map(w => w[0].toUpperCase()).join('') || '?';
@@ -124,10 +125,7 @@ const clientTagsOf = (c) => {
   const tags = Array.isArray(c?.clientTags) ? c.clientTags.filter(Boolean) : [];
   return tags.length ? tags : (c?.clientTag ? [c.clientTag] : []);
 };
-const sourceLabel = (m) => m.direction === 'in' ? ''
-  : m.source === 'auto' ? 'Auto reply'
-  : m.source === 'ai' ? 'Siya AI'
-  : m.source === 'ask_awb' ? 'Ask AWB' : 'Agent';
+const sourceLabel = (m) => outgoingSenderLabel(m);
 
 export default function Conversations({ setNotice, user, onOpenTicket }) {
   const [list, setList] = useState([]);
@@ -314,7 +312,7 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
       setConv(d.conversation); setReplyWindow(d.replyWindow); setDraft(''); clearAttachment();
       setList(x => x.map(c => c.phone === conv.phone
         ? { ...c, unreadCount: 0, lastMessageAt: '', lastMessagePreview: '',
-            lastMessageDirection: '', lastMessageStatus: '', lastMessageSource: '', messageCount: 0,
+            lastMessageDirection: '', lastMessageStatus: '', lastMessageSource: '', lastMessageSenderLabel: '', messageCount: 0,
             clientTags: clientTagsOf(d.conversation),
             clientTag: d.conversation.clientTag || c.clientTag || '' }
         : c));
@@ -353,7 +351,8 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
                         (c.lastMessageStatus === 'failed' ? ' conv-failed' : '')}>
                       {ticks({ direction: 'out', status: c.lastMessageStatus })}
                     </span>)}
-                  <span>{c.lastMessagePreview || ''}</span>
+                  <span>{c.lastMessageDirection === 'out' && c.lastMessageSenderLabel
+                    ? c.lastMessageSenderLabel + ': ' : ''}{c.lastMessagePreview || ''}</span>
                 </span>
               </span>
               <span className="conv-item-side">
@@ -538,7 +537,7 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
                       <span>{fmtDateSeparator(m.at)}</span>
                     </div>)}
                   <div className={'conv-bubble ' + (m.direction === 'out' ? 'out' : 'in')}>
-                    {label && <div className={'conv-source conv-source-' + (m.source || 'agent')}>{label}</div>}
+                    {label && <div className={'conv-source conv-source-' + senderKind(m)}>{label}</div>}
                     {(m.media || ['image','document','video','audio','sticker'].includes(m.type)) &&
                       <MediaBubble phone={conv.phone} m={m} />}
                     {m.text && !isPlaceholder(m) && <div className="conv-text">{m.text}</div>}

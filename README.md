@@ -566,6 +566,22 @@ Inside Support queue > **Trash** filter, Admin/Manager see **Clear Trash**
 (double confirm with count): permanently deletes only tickets currently in
 Trash. Active/ignored tickets are never touched. Agents cannot clear.
 
+## Ticket detail fields — Admin only
+
+Category, Assignee, Status, Courier partner and Service type in ticket
+detail are visible/editable as dropdowns **only for Admin**. Manager and
+Agent see clean read-only label/value rows — no dropdowns, nothing in that
+panel can be changed, and Close/Reopen ticket buttons are Admin-only too.
+Server-enforced: `PATCH /api/tickets` rejects any Manager/Agent change to
+those five fields with 403, including a combined patch (whole request
+rejected, nothing updated). Bulk transfer is Admin-only (UI + route).
+Non-admins can still reply, add notes, Ignore, add AWB, mark pickup
+arranged and refresh tracking. Internal/system updates keep working and
+are not user patches: Siya AI/auto-ack ticket updates, tracking-refresh
+partner correction, reply-route Sent status, pickup-arranged and add-AWB
+status, AWB-lot Trash moves, and user-delete ticket transfer (Admin-only
+route). Manual WhatsApp mode no longer patches ticket Status.
+
 ## WhatsApp Conversations tab (all logged-in users)
 Sidebar > **Conversations**: Apple/iPhone WhatsApp-style client list + chat
 pane (beige patterned chat background, white incoming bubbles, light-green
@@ -602,6 +618,20 @@ unread count, last-message preview and media references only; the
 conversation record, client tag/suggestions, AI pause/takeover and greeting
 state are preserved. Tickets, AWB Master rows, AI token usage and audit
 history are not deleted, and cleared history is not restored by backfill.
+**Who sent this WhatsApp message?** Every outgoing bubble in Conversations
+and in the ticket conversation log is labelled **Siya AI**, **Auto reply**,
+or simply **Agent** for manual dashboard sends (conversation reply, Attach
+file, ticket reply/Ask-AWB) — the agent's name is not shown on messages.
+Manual sends are audited internally with the acting user for Admin records.
+Siya AI only replies to an incoming customer message — there is no
+proactive/unsolicited status sender in the dashboard, and shorthand status
+texts such as "Hi, Shipment Delivered" / "Hi RTO Delivered" are rejected
+and replaced with the proper formatted AWB/status reply. If a customer
+shows a message that is **not visible in dashboard Conversations**, it was
+sent outside the dashboard (WhatsApp Business app on the same number, or
+another automation/token using the number). If it is visible as
+**Agent**, a dashboard user sent it (Admin can check the audit log for who). If it is labelled
+**Siya AI**, report the screenshot and time for checking.
 Reply box sends free text via Meta only inside the 24-hour window from the
 customer's last message; outside it the box is disabled with
 "template required". A conversation reply appends to the latest open

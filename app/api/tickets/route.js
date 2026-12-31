@@ -6,6 +6,7 @@ import { canSeeTicket, resolveAssignee } from '@/lib/tickets';
 import { CATEGORIES, STATUSES, PARTNERS, SERVICE_TYPES } from '@/lib/constants';
 import { whatsappEnabled, ticketVisible } from '@/lib/features';
 import { normalizeTicketQueueSection, ticketQueueSection } from '@/lib/ticket-sections';
+import { ticketFieldLockError } from '@/lib/ticket-field-lock';
 
 export async function GET(req) {
   await ensureSeed();
@@ -24,6 +25,11 @@ export async function PATCH(req) {
   const ticket = await get('tickets', body.id);
   const isAdminMgr = ['admin','manager'].includes(user.role);
   if (!ticket || !canSeeTicket(user, ticket) || !ticketVisible(ticket) || (ticket.ignoredAt && !isAdminMgr)) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
+  // Admin-only ticket fields: Category/Assignee/Status/Courier partner/
+  // Service type. Manager/Agent changes are rejected whole, even combined
+  // with a note/Ignore. Internal system updates bypass this route.
+  const lockError = ticketFieldLockError(user, body, ticket);
+  if (lockError) return NextResponse.json({ ok: false, error: lockError.error, fields: lockError.fields }, { status: 403 });
   const now = new Date().toISOString();
   const patch = { updatedAt: now, queueSection: ticketQueueSection(ticket) };
   const history = [...(ticket.history || [])];
@@ -77,13 +83,11 @@ export async function PATCH(req) {
     }
   }
   if (body.category && CATEGORIES.includes(body.category) && body.category !== ticket.category) {
-    if (!isAdminMgr && ticket.assigneeId && ticket.assigneeId !== user.id) return NextResponse.json({ ok: false, error: 'Not allowed' }, { status: 403 });
     patch.category = body.category;
     patch.assigneeId = await resolveAssignee(body.category, 90);
     log('category-changed', `${ticket.category} -> ${body.category}, assignee ${patch.assigneeId || 'unassigned'}`);
   }
-  if (body.assigneeId !== undefined && body.assigneeId !== ticket.assigneeId) {
-    if (!isAdminMgr && body.assigneeId !== user.id) return NextResponse.json({ ok: false, error: 'Only admin/manager can assign to others' }, { status: 403 });
+  if (body.assigneeId !== undefined && body.assigneeId !== (ticket.assigneeId || '')) {
     patch.assigneeId = body.assigneeId;
     log('assigned', `Assignee -> ${body.assigneeId || 'unassigned'}`);
   }

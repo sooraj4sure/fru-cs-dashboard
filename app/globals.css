@@ -160,6 +160,11 @@ label{font-size:12.5px;color:var(--ink-2);font-weight:650;display:block}
 .chip.active{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 5px 12px rgba(58,88,116,.3)}
 .preset{font-size:12px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.ticket-locked-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px;margin:4px 0 12px}
+.ticket-locked-field{border:1px solid var(--line);background:var(--card-2);border-radius:10px;padding:8px 11px;display:flex;flex-direction:column;gap:2px}
+.ticket-locked-field span{font-size:11.5px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.ticket-locked-field b{font-size:14px;color:var(--ink)}
+.ticket-locked-note{grid-column:1/-1;margin:0}
 hr{border:none;border-top:1px solid var(--line);margin:14px 0}
 .small{font-size:12.5px;color:var(--muted)}
 
@@ -517,9 +522,11 @@ tbody tr:hover{background:#f2f6fa}
 .ticket-log-bubble.customer{background:#fff;border-top-left-radius:0}
 .ticket-log-bubble.siya{background:#d9fdd3;border-top-right-radius:0}
 .ticket-log-bubble.agent{background:#dcebf5;border-top-right-radius:0}
+.ticket-log-bubble.auto{background:#f3ecd2;border-top-right-radius:0}
 .ticket-log-label{font-size:11.5px;font-weight:800;color:#54656f;margin-bottom:3px}
 .ticket-log-bubble.siya .ticket-log-label{color:#3f6b35}
 .ticket-log-bubble.agent .ticket-log-label{color:#3a5874}
+.ticket-log-bubble.auto .ticket-log-label{color:#7a6a2f}
 .ticket-log-text{white-space:pre-wrap;line-height:1.45}
 .ticket-log-meta{font-size:11px;color:#667781;text-align:right;margin-top:4px;white-space:nowrap}
 .ticket-log-system{display:flex;justify-content:center;width:100%}
@@ -622,7 +629,8 @@ tbody tr:hover{background:#f2f6fa}
   clip-path:polygon(0 0,100% 0,0 100%)}
 .conv-source{font-size:11px;font-weight:700;line-height:1.25;margin:1px 0 2px;color:#128c7e}
 .conv-source-agent{color:#2f6f9f}
-.conv-source-ask_awb{color:#7a6a2f}
+.conv-source-auto{color:#7a6a2f}
+.conv-source-ai{color:#128c7e}
 .conv-text{padding:0;overflow-wrap:anywhere}
 .conv-meta{float:right;display:inline-flex;align-items:center;gap:3px;
   margin:9px 0 1px 12px;font-size:10.5px;line-height:1;color:#8696a0;white-space:nowrap}

@@ -60,8 +60,9 @@ test('ticket log classification left/right/center and mismatch tag detection', (
   const ticket = { id: 'T1', client: 'Sooraj', phone: '919582247981', awb: '36170000000101' };
   assert.deepEqual(classifyTicketLogEntry({ from: 'customer', text: 'hi' }, ticket),
     { kind: 'customer', side: 'left', label: 'Sooraj · 919582247981' });
-  assert.equal(classifyTicketLogEntry({ from: 'siya-ai', text: 'reply' }, ticket).side, 'right');
-  assert.equal(classifyTicketLogEntry({ from: 'agent', agentName: 'Priya', text: 'reply' }, ticket).label, 'Priya');
+  assert.equal(classifyTicketLogEntry({ from: 'siya-ai', text: 'reply' }, ticket).label, 'Siya AI');
+  assert.equal(classifyTicketLogEntry({ from: 'system-auto', text: 'reply' }, ticket).label, 'Auto reply');
+  assert.equal(classifyTicketLogEntry({ from: 'agent', agentName: 'Priya', text: 'reply' }, ticket).label, 'Agent');
   assert.equal(classifyTicketLogEntry({ from: 'system', text: 'Status fetched for AWB 36170000000101' }, ticket).side, 'center');
   assert.equal(classifyTicketLogEntry({ text: 'Ownership mismatch for AWB 36170000000101' }, ticket).kind, 'system');
   assert.equal(isOwnershipMismatchTag('Ownership mismatch'), true);

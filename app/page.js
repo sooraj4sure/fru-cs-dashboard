@@ -201,6 +201,7 @@ export default function Page() {
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 5200); return () => clearTimeout(id); }, [notice]);
 
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
+  const isAdmin = user?.role === 'admin';
   const userName = (id) => users.find(u=>u.id===id)?.name || (id ? id : 'Unassigned');
 
   async function loadAll() {
@@ -370,7 +371,7 @@ export default function Page() {
         setNotice('Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.'); }
     } else {
       window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
-      await patchTicket(t, { status:'Sent', sentMessage:msg }, 'Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.');
+      await patchTicket(t, { sentMessage:msg }, 'Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.');
     }
   }
   async function askAwb(t) {
@@ -663,6 +664,7 @@ export default function Page() {
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
               {cleanSubject(selected.subject) && <p className="small">Subject: {cleanSubject(selected.subject)}</p>}
 
+              {isAdmin ? <>
               <div className="row">
                 <label>Category<select value={selected.category} onChange={e=>patchTicket(selected,{category:e.target.value},'Category changed, ticket reassigned by mapping.')}>
                   {CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>
@@ -677,6 +679,19 @@ export default function Page() {
                 <label>Service type (Delhivery client)<select value={selected.serviceType||'C2C'} onChange={e=>patchTicket(selected,{serviceType:e.target.value},'Service type updated. Refresh tracking to use that client token.')}>
                   {SERVICE_TYPES.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
               </div>
+              </> : (
+              <div className="ticket-locked-fields" aria-label="Ticket fields (Admin only)">
+                {[['Category', selected.category || '-'],
+                  ['Assignee', userName(selected.assigneeId)],
+                  ['Status', selected.status || '-'],
+                  ['Courier partner', selected.partner || 'Delhivery'],
+                  ['Service type (Delhivery client)', selected.serviceType || 'C2C'],
+                ].map(([label, value]) => (
+                  <div className="ticket-locked-field" key={label}>
+                    <span>{label}</span><b>{value}</b>
+                  </div>))}
+                <p className="small ticket-locked-note">Admin only — these fields cannot be changed from here.</p>
+              </div>)}
 
               <b>Customer real message</b><div className="msg">{selected.message}</div>
               <b>{isProactiveTicket(selected) ? 'Proactive alert summary' : 'AI summary — what support customer wants'}</b><div className="summary">{selected.summary||'Summary pending'}</div>
@@ -723,11 +738,11 @@ export default function Page() {
               <p className="small">Claude drafts with shipment facts, human edits, human approves send.</p>
               <button className="btn" disabled={busy} onClick={()=>draftWithClaude(selected)}>Draft reply with Claude</button>
               <textarea placeholder="Write or edit reply here..." value={drafts[selected.id]||''} onChange={e=>setDrafts({...drafts,[selected.id]:e.target.value})} />
-              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard. Your manual reply will not pause Siya AI; both of you can send unless AI is explicitly paused in Conversations.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; update status here.'}</p>
+              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard. Your manual reply will not pause Siya AI; both of you can send unless AI is explicitly paused in Conversations.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; Admin updates ticket status.'}</p>
               <button className="btn primary" onClick={()=>sendReply(selected)}>Send this msg</button>
-              {selected.status!=='Closed'
+              {isAdmin && (selected.status!=='Closed'
                 ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>
-                : <button className="btn" onClick={()=>patchTicket(selected,{status:selected.awb==='AWB pending'?'Waiting for AWB':'Waiting'},'Ticket reopened.')}>Reopen ticket</button>}
+                : <button className="btn" onClick={()=>patchTicket(selected,{status:selected.awb==='AWB pending'?'Waiting for AWB':'Waiting'},'Ticket reopened.')}>Reopen ticket</button>)}
               {!selected.deletedAt && <span className="ignore-box">
                 <input placeholder="Ignore reason (optional)" value={ignoreReason} onChange={e=>setIgnoreReason(e.target.value)} />
                 <button className="btn" onClick={()=>ignoreTicket(selected)}>Ignore ticket</button></span>}
@@ -841,7 +856,7 @@ export default function Page() {
               </span>
             </div>))}
         </div>
-        <div className="card"><h2>Bulk transfer — user on leave</h2>
+        {isAdmin && <div className="card"><h2>Bulk transfer — user on leave</h2>
           <p className="small">Transfer all open tasks from one user to another in one click.</p>
           <div className="row">
             <label>From user<select value={transfer.fromUserId} onChange={e=>setTransfer({...transfer,fromUserId:e.target.value})}>
@@ -850,7 +865,7 @@ export default function Page() {
               <option value="">Select user</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
           </div>
           <button className="btn primary" onClick={bulkTransfer}>Transfer all open tasks</button>
-        </div>
+        </div>}
         <div className="analytics two">
           <div className="card chart-card"><h3>Open tickets by category</h3>
             <div className="chart-sub">Live queue load per category</div>
