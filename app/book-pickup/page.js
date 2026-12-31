@@ -6,7 +6,7 @@ export default function BookPickupPage() {
     <div className="booking-wrap">
       <div className="card booking-card">
         <div className="brand" style={{ justifyContent: 'center', marginBottom: 6 }}>
-          <div className="logo">FR</div>
+          <div className="fru-logo fru-logo-booking"><img src="/fru-logo.svg" alt="FR U Logistics logo" /></div>
           <div><h1 style={{ margin: 0, fontSize: 22 }}>FR U Logistics</h1>
             <div className="small">Pickup / Shipment Booking</div></div>
         </div>

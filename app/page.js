@@ -495,7 +495,7 @@ export default function Page() {
   if (!user) return (
     <div className="login-wrap">
       <form className="card login-card" onSubmit={doLogin}>
-        <div className="logo" style={{margin:'0 auto 12px'}}>FR</div>
+        <div className="fru-logo fru-logo-login"><img src="/fru-logo.svg" alt="FR U Logistics logo" /></div>
         <h1 style={{textAlign:'center',margin:'4px 0',fontSize:22}}>FR U Logistics Ops</h1>
         <p className="small" style={{textAlign:'center',marginTop:0}}>Support · Assignment · Admin · Reports<br/>Storage: {storage || '...'}</p>
         {notice && <div className="notice inline">{notice}</div>}
@@ -538,7 +538,7 @@ export default function Page() {
     <div className={'shell'+(sideCollapsed?' collapsed':'')}>
       {sideOpen && <div className="scrim" onClick={()=>setSideOpen(false)}></div>}
       <aside className={'sidebar'+(sideOpen?' open':'')}>
-        <div className="side-brand"><div className="logo">FR</div>
+        <div className="side-brand"><div className="fru-logo"><img src="/fru-logo.svg" alt="FR U Logistics logo" /></div>
           <div><h1>FR U Logistics</h1><div className="sub">Ops Dashboard · {storage}</div></div></div>
         <div className="nav-label">Workspace</div>
         {tabs.map(([k,label,icon,count])=>(
@@ -628,7 +628,7 @@ export default function Page() {
                 <span className="badge">{t.category}{t.confidence!=null?' '+t.confidence+'%':''}</span>
                 {t.priority==='High' && <span className="badge high">High</span>}
                 <span className="badge">{t.channel}</span>
-                {t.clientTag && <span className="badge open">Client: {t.clientTag}</span>}
+                {(t.clientTags?.length?t.clientTags:(t.clientTag?[t.clientTag]:[])).map(tag=><span key={tag} className="badge open">Client: {tag}</span>)}
                 {(t.tags||[]).filter(isOwnershipMismatchTag).map(tag=><span key={tag} className="badge mismatch">{tag}</span>)}
                 {t.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
                 <span className="badge">{t.serviceType||'C2C'}</span>
@@ -648,7 +648,7 @@ export default function Page() {
                 <div key={label} className={'step'+(stageOf(selected)>i?' done':'')+(stageOf(selected)===i+1?' current':'')}>
                   <span className="step-dot">{stageOf(selected)>i+1||(selected.status==='Sent'&&i===3)?'✓':i+1}</span>{label}</div>))}</div>
               <div className="progress"><div className="progress-bar" style={{width:(stageOf(selected)/4*100)+'%'}}></div></div>
-              {ticketHasOwnershipMismatch(selected) && <div className="mismatch-banner" role="alert">Ownership mismatch — customer is asking for another client’s AWB. Status was not shared.</div>}
+              {ticketHasOwnershipMismatch(selected) && <div className="mismatch-banner" role="alert">Old ownership-mismatch ticket — customer asked for another client’s AWB (status is now unlocked; complaint tickets remain ownership-gated).</div>}
               {isProactiveTicket(selected) && <span className="badge proactive-badge">Proactive Ticket{selected.anomalyType?' · '+selected.anomalyType.toUpperCase():''}</span>}
               <span className={badgeClass(selected)}>{selected.deletedAt?'Deleted':selected.status}</span>
               <span className="badge">{selected.category} {selected.confidence!=null?selected.confidence+'%':''}</span>
@@ -657,7 +657,7 @@ export default function Page() {
               <span className="badge">{selected.channel}</span>
               <span className="badge">{selected.serviceType||'C2C'}</span>
               {selected.source && <span className="badge">{selected.source}</span>}
-              {selected.clientTag && <span className="badge open">Client: {selected.clientTag}</span>}
+              {(selected.clientTags?.length?selected.clientTags:(selected.clientTag?[selected.clientTag]:[])).map(tag=><span key={tag} className="badge open">Client: {tag}</span>)}
               {selected.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
               {whatsappEnabled && deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
@@ -777,7 +777,7 @@ export default function Page() {
         </div>
 
         <div className="card"><h2>WhatsApp Siya AI automation</h2>
-          <p className="small">24/7 custom Claude replies for all WhatsApp chats. Status is shared only when the chat client tag matches the AWB Master file client for that AWB. Untagged/mismatch/not-in-master AWBs are forwarded to the team without status. Every AWB gets its own ticket with only that AWB’s conversation log. Status-only AI resolution adds <b>Resolved by Siya AI</b> tag and does not close the ticket. When AI is ON it replaces the auto-greeting gate, so customers get one reply only.</p>
+          <p className="small">24/7 custom Claude replies for all WhatsApp chats. Status is unlocked: any customer can get status for any AWB. Complaint tickets are ownership-gated — the AWB must belong to one of the chat's client tags (or Master Access); mismatch complaints are refused without revealing the owner, untagged chats are asked their company name, and AWBs not in AWB Master are forwarded for verification. One number can carry multiple client tags plus Master Access (Conversations hamburger, Admin/Manager). Every AWB gets its own ticket with only that AWB’s conversation log. Status-only AI resolution adds <b>Resolved by Siya AI</b> tag and does not close the ticket. When AI is ON it replaces the auto-greeting gate, so customers get one reply only.</p>
           <label className="small"><input type="checkbox" checked={Boolean(whatsappAi.enabled)} disabled={busy || user.role!=='admin'}
             onChange={e=>saveWhatsappAi(e.target.checked)} /> Enabled (Admin master switch)</label>
           {user.role!=='admin' && <span className="small"> Admin only to change.</span>}
@@ -789,9 +789,12 @@ export default function Page() {
           {aiUsage ? <>
             <p className="small">Calls: <b>{aiUsage.totals.calls}</b> · Input: <b>{aiUsage.totals.inputTokens}</b> · Output: <b>{aiUsage.totals.outputTokens}</b> · Total: <b>{aiUsage.totals.totalTokens}</b> · Failures/fallbacks: {aiUsage.totals.failures}{aiUsage.priceConfigured ? ' · Estimated cost: '+aiUsage.totals.estimatedCost : ' · Cost not shown (token price env not configured)'}</p>
             <div className="ai-usage-grid">
-              <div><h4>Client-wise</h4><div className="table-wrap"><table><thead><tr><th>Client</th><th>Calls</th><th>Total</th><th>Avg/chat</th></tr></thead>
+              <div><h4>Client-wise (primary tag)</h4><p className="small">Multi-tag chats count once under their primary tag here, so totals add up. All-tags view below gives full credit to every tag (non-additive).</p><div className="table-wrap"><table><thead><tr><th>Client</th><th>Calls</th><th>Total</th><th>Avg/chat</th></tr></thead>
                 <tbody>{(aiUsage.byClient||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td><td>{x.avgTokensPerConversation}</td></tr>)}</tbody></table></div>
                 {(aiUsage.byClient||[]).length===0 && <p className="small">No AI usage in this period.</p>}</div>
+              <div><h4>Client-wise (all tags, non-additive)</h4><div className="table-wrap"><table><thead><tr><th>Client</th><th>Calls</th><th>Total</th></tr></thead>
+                <tbody>{(aiUsage.byClientAllTags||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td></tr>)}</tbody></table></div>
+                {(aiUsage.byClientAllTags||[]).length===0 && <p className="small">No AI usage in this period.</p>}</div>
               <div><h4>Chat / phone-wise</h4><div className="table-wrap"><table><thead><tr><th>Chat</th><th>Calls</th><th>Total</th></tr></thead>
                 <tbody>{(aiUsage.byPhone||[]).slice(0,15).map(x=><tr key={x.key}><td>{x.label}</td><td>{x.calls}</td><td>{x.totalTokens}</td></tr>)}</tbody></table></div></div>
               <div><h4>Ticket / AWB-wise</h4><div className="table-wrap"><table><thead><tr><th>Ticket</th><th>Calls</th><th>Total</th></tr></thead>

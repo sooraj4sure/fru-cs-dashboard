@@ -88,11 +88,11 @@ function EveningMailsCard({ setNotice }) {
       <div className="card-head"><h2>Evening Mails — 5 PM client MIS + courier chasing</h2>
         <span className={'badge ' + (settings.enabled ? 'done' : 'high')}>
           {settings.enabled ? 'LIVE ON (5 PM auto)' : 'OFF — test first'}</span></div>
-      <p className="small">Every evening 5:00 PM IST: each <b>client</b> gets one HTML MIS mail with all their active AWB
-        statuses (+ delivered today); each <b>courier partner</b> gets one chasing mail listing only delayed / stuck /
+      <p className="small">Every evening 5:00 PM IST: each <b>client</b> gets one HTML MIS mail with only the AWBs they raised an open support ticket against
+        (active + delivered today; proactive-only AWBs are excluded); each <b>courier partner</b> gets one chasing mail listing only delayed / stuck /
         NDR / RTO / exception AWBs, asking reason + resolution. Trigger: local n8n Workflow 07
         (<code>07-fru-evening-mails-5pm.json</code>) calls the dashboard — set its <code>x-cron-secret</code> header to
-        the dashboard <code>CRON_SECRET</code> value. Contacts are never guessed; missing contacts are skipped.
+        the dashboard <code>CRON_SECRET</code> value. Client email comes only from saved contacts below (never guessed, never from the upload file); missing contacts are skipped.
         {!em.smtpConfigured && <b> ⚠ Zoho SMTP not configured (SMTP_PASS missing) — no mail can send yet.</b>}</p>
       <div className="row awb-filters">
         <label>Test email (test mails go only here)
@@ -106,7 +106,7 @@ function EveningMailsCard({ setNotice }) {
             onChange={e => setSettings(s => ({ ...s, enabled: e.target.checked }))} /> Enabled</label>
       </div>
       <h3>Client contacts ({preview.totals.clientMails} clients · {preview.totals.clientAwbs} AWBs today)</h3>
-      {preview.clientGroups.length ? contactTable('client', preview.clientGroups, 'AWBs in MIS')
+      {preview.clientGroups.length ? contactTable('client', preview.clientGroups, 'Ticket AWBs in MIS')
         : <p className="small">No active client AWBs right now.</p>}
       <h3>Courier contacts ({preview.totals.courierMails} partners · {preview.totals.courierAwbs} anomaly AWBs today)</h3>
       {preview.courierGroups.length ? contactTable('courier', preview.courierGroups, 'Anomaly AWBs')
@@ -174,9 +174,11 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     try {
       const r = await fetch('/api/awb-master/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       const d = await r.json();
-      if (!d.ok) { setNotice(d.error || 'Import failed'); return; }
+      if (!d.ok) { setResult(null); setNotice(d.error || 'Import failed'); setBusy(false); return; }
       setResult(d);
-      setNotice(`${label}: ${d.inserted} inserted, ${d.duplicates} duplicates skipped, ${d.errors.length} error rows` +
+      setNotice(`${label}: ${d.inserted} inserted, ${d.duplicates} duplicates skipped` +
+        (d.updatedExisting ? ` (${d.updatedExisting} existing updated)` : '') +
+        `, ${d.errors.length} error rows` +
         (d.ticketsCreated ? `, ${d.ticketsCreated} proactive tickets raised` : ''));
       await load(); onChanged?.();
     } catch (e) { setNotice('Import failed: ' + e.message); }
@@ -419,20 +421,28 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     <div className="card">
       <div className="card-head"><h2>AWB Master — upload today's file</h2>
         <button className="btn primary" disabled={busy} onClick={() => refresh('')}>{busy ? 'Working...' : '↻ Refresh all tracking'}</button></div>
-      <p className="small">Manager/Admin only. Excel (.xlsx) or paste rows. Only AWB is required — order no, client, vendor,
-        B2B/B2C/C2C, booking date, destination, consignee phone, COD and value are saved when present.
+      <p className="small">Manager/Admin only. Excel (.xlsx) or paste rows. The file must have these exact
+        headers (exact spelling and capital letters): <b>AWB_NO</b>, <b>CLIENT_NAME</b>, <b>ORDER_NO</b>.
+        Only these 3 columns are imported; any extra columns are ignored. If a header is missing or
+        misspelled, the whole file is rejected and nothing is imported:
+        “File format is wrong. Please upload correct file.”
+        Re-uploading an AWB updates its client name / order no and keeps its status, tracking and lot.
         Duplicates are skipped, error rows are listed. Tracking auto-refreshes 7/10/13/16 IST; anomalies raise
         distinct PROACTIVE tickets to agents automatically. Nothing is ever auto-sent to customers.</p>
+      <p className="small">Sample:<br />
+        <code>AWB_NO&nbsp;&nbsp;CLIENT_NAME&nbsp;&nbsp;ORDER_NO</code><br />
+        <code>36170000000001&nbsp;&nbsp;ABC Traders&nbsp;&nbsp;ORD-1001</code></p>
       <div className="row">
         <label>Excel file<input type="file" accept=".xlsx" onChange={onFile} disabled={busy} /></label>
       </div>
-      <label>Or paste rows (with header row, from Excel/Sheets)
-        <textarea placeholder={'AWB_NO\tOrder_No\tMerchant_Name\tVendor_Name\n3617...\tORD1\tClient Name\tDelhivery Ltd'}
+      <label>Or paste rows — paste must include the exact headers AWB_NO, CLIENT_NAME, ORDER_NO (from Excel/Sheets)
+        <textarea placeholder={'AWB_NO\tCLIENT_NAME\tORDER_NO\n36170000000001\tABC Traders\tORD-1001'}
           value={paste} onChange={e => setPaste(e.target.value)} /></label>
       <button className="btn" disabled={busy || !paste.trim()}
         onClick={() => importPayload({ fileName: 'paste', text: paste }, 'Paste import')}>Import pasted rows</button>
       {result && <div className="summary" style={{ marginTop: 10 }}>
-        <b>Last import:</b> {result.inserted} inserted · {result.duplicates} duplicates skipped · {result.errors.length} errors
+        <b>Last import:</b> {result.inserted} inserted · {result.duplicates} duplicates skipped
+        {result.updatedExisting ? ` · ${result.updatedExisting} existing updated` : ''} · {result.errors.length} errors
         {result.errors.length > 0 && <ul className="awb-errors">{result.errors.slice(0, 30).map((e, i) =>
           <li key={i}>Row {e.row}{e.awb ? ' (' + e.awb + ')' : ''}: {e.reason}</li>)}</ul>}
       </div>}

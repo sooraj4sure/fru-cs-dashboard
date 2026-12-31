@@ -271,6 +271,18 @@ tbody tr:hover{background:#f2f6fa}
 .success-icon{width:66px;height:66px;margin:0 auto 13px;border-radius:50%;display:grid;place-items:center;font-size:30px;
   color:#fff;background:linear-gradient(145deg,#7ca36a,#56734a);box-shadow:0 12px 24px rgba(86,115,74,.35)}
 .brand{display:flex;align-items:center;gap:12px}
+/* FR U logo (public/fru-logo.svg): white/red/dark artwork, so it always
+   sits on a dark rounded container — white parts would vanish on the
+   light login/booking cards. Aspect ratio kept, never distorted. */
+.fru-logo{flex:0 0 auto;width:64px;max-width:100%;aspect-ratio:200.63/127.51;
+  display:grid;place-items:center;padding:6px 8px;border-radius:12px;background:#171516;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 14px rgba(0,0,0,.28);animation:pop .5s var(--ease)}
+.fru-logo img{display:block;width:100%;height:auto;max-height:100%;object-fit:contain}
+.fru-logo-login{width:150px;margin:0 auto 12px;border-radius:16px;padding:10px 14px}
+.fru-logo-booking{width:104px}
+.shell.collapsed .fru-logo{width:42px;padding:4px 5px;border-radius:9px}
+@media(max-width:820px){.shell.collapsed .fru-logo{width:64px;padding:6px 8px;border-radius:12px}
+  .fru-logo-booking{width:84px}.fru-logo-login{width:128px}}
 
 /* Responsive */
 @media(max-width:1020px){.layout{grid-template-columns:1fr}.detail{position:static}.queue-list{max-height:520px}}
@@ -402,6 +414,27 @@ tbody tr:hover{background:#f2f6fa}
 .conv-menu-suggestions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   font-size:12.5px;color:var(--muted);margin:0 0 9px}
 .conv-menu-suggestions .chip{margin:0}
+.conv-menu-suggestions .chip-selected{background:var(--accent-soft);
+  border-color:var(--accent);color:var(--accent-d);font-weight:700}
+.conv-phone{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.conv-list-tag{margin:0;padding:1px 7px;font-size:10.5px;line-height:1.5}
+.conv-tag-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conv-selected-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 9px}
+.conv-selected-tag{display:inline-flex;align-items:center;gap:5px;margin:0;
+  background:var(--accent-soft);color:var(--accent-d);font-weight:700}
+.conv-selected-tag button{border:0;background:transparent;color:inherit;
+  font:inherit;line-height:1;padding:0 1px;cursor:pointer}
+.conv-tag-filter{width:100%;margin:0 0 8px}
+.conv-tag-options{display:flex;flex-direction:column;gap:2px;max-height:230px;
+  overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:6px;
+  margin:0 0 9px;scrollbar-width:thin}
+.conv-tag-option{display:flex;align-items:center;gap:8px;padding:7px 8px;
+  border-radius:8px;cursor:pointer;font-size:13.5px;color:var(--ink-2)}
+.conv-tag-option:hover{background:#f2f6fa}
+.conv-tag-option.checked{background:var(--accent-soft);color:var(--accent-d);font-weight:700}
+.conv-tag-option input{flex:0 0 auto;margin:0}
+.conv-tag-option span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conv-tag-option small{flex:0 0 auto;color:var(--muted);font-size:11px;font-weight:400}
 .conv-menu-tickets{display:flex;flex-direction:column;gap:7px}
 .conv-menu-ticket{display:flex;align-items:center;justify-content:space-between;gap:12px;
   width:100%;text-align:left;font:inherit;color:var(--ink-2);background:var(--card-2);

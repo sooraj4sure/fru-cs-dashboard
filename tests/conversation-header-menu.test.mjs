@@ -23,7 +23,8 @@ test('compact header keeps identity/status visible and controls inside hamburger
   for (const text of [
     'conv.phone',
     'messages',
-    'Client: {conv.clientTag}',
+    'Client: {tag}',
+    'clientTagsOf(conv).map(tag =>',
     'AI paused (human takeover)',
     'AI active',
     'Reply window open',
@@ -34,26 +35,30 @@ test('compact header keeps identity/status visible and controls inside hamburger
   ]) assert.ok(visibleHeader.includes(text), `visible header missing ${text}`);
 
   // Bulky controls must not render in the always-visible header.
-  for (const text of ['Delete chat history', 'Save tag', 'Pause AI / Take over', 'conv-ai-bar']) {
+  for (const text of ['Delete chat history', 'Save tags', 'Pause AI / Take over', 'conv-ai-bar']) {
     assert.ok(!visibleHeader.includes(text), `${text} should be inside the menu`);
   }
   assert.ok(!conversations.includes('conv-ai-bar'));
 
   const panel = conversations.slice(panelStart, messagesStart);
   for (const text of [
-    'Client tag',
+    'Client tags',
     'Suggested from AWB Master:',
-    'Save tag',
+    'Save tags',
+    'Master Access can',
+    'conv-tag-options',
+    'type="checkbox"',
+    'clientTags: tagDrafts',
     'Pause AI / Take over',
     'Resume AI',
     'Linked tickets',
     'Delete chat history',
-    'Deletes messages only. The client tag will remain.',
+    'Deletes messages only. The client tags will remain.',
   ]) assert.ok(panel.includes(text), `menu panel missing ${text}`);
 });
 
 test('menu permissions and close behaviour are preserved', () => {
-  assert.match(conversations, /isAdminMgr \? <>[\s\S]*Save tag/);
+  assert.match(conversations, /isAdminMgr \? <>[\s\S]*Save tags/);
   assert.match(conversations, /\{isAdminMgr && \([\s\S]*Delete chat history/);
   assert.match(conversations, /Tag change: Admin\/Manager only/);
   assert.match(conversations, /document\.addEventListener\('pointerdown', onPointerDown\)/);
@@ -116,4 +121,19 @@ test('iPhone WhatsApp chat styling, date separators and circular send button', (
   assert.match(css, /\.conv-send-button\{[^}]*border-radius:50%/);
   assert.match(css, /\.conv-send-button\.ready\{background:#25d366/);
   assert.match(css, /\.conv-date-separator span\{/);
+});
+
+test('multi-tag checklist/chips: suggestions toggle, never pre-selected, all tags displayed', () => {
+  // Draft starts from saved tags only (no suggestion pre-selection).
+  assert.match(conversations, /setTagDrafts\(clientTagsOf\(d\.conversation\)\)/);
+  assert.ok(!conversations.includes('suggestedTags?.[0]?.clientTag'));
+  // Checklist + selected chips with remove + suggestion counts.
+  for (const text of ['conv-selected-tags', 'Remove tag ', 'conv-tag-filter',
+    'Suggested · ', 'aria-pressed={selected}', 'Complaints for any client',
+    'clientTagsOf(c).map(tag =>', 'conv-list-tag']) {
+    assert.ok(conversations.includes(text), `missing ${text}`);
+  }
+  assert.match(css, /\.conv-tag-options\{[^}]*max-height:230px/);
+  assert.match(css, /\.conv-tag-option\.checked\{/);
+  assert.match(css, /\.conv-selected-tag\{/);
 });

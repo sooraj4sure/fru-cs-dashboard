@@ -117,6 +117,13 @@ function MediaBubble({ phone, m }) {
     </span>
   </div>;
 }
+const MASTER_ACCESS_TAG = 'Master Access';
+// Multi-tag display helpers: clientTags array is authoritative, legacy
+// clientTag is the fallback for older API rows.
+const clientTagsOf = (c) => {
+  const tags = Array.isArray(c?.clientTags) ? c.clientTags.filter(Boolean) : [];
+  return tags.length ? tags : (c?.clientTag ? [c.clientTag] : []);
+};
 const sourceLabel = (m) => m.direction === 'in' ? ''
   : m.source === 'auto' ? 'Auto reply'
   : m.source === 'ai' ? 'Siya AI'
@@ -131,7 +138,8 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [tagDraft, setTagDraft] = useState('');
+  const [tagDrafts, setTagDrafts] = useState([]);
+  const [tagFilter, setTagFilter] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const isAdminMgr = user && ['admin','manager'].includes(user.role);
   const [loading, setLoading] = useState(true);
@@ -164,7 +172,10 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
         // The 15-second refresh must not wipe a tag the user is still editing
         // inside the hamburger menu.
         if (switching || !tagDirtyRef.current) {
-          setTagDraft(d.conversation.clientTag || d.conversation.suggestedTags?.[0]?.clientTag || '');
+          // Draft starts from saved tags only; suggestions are never
+          // auto-assigned or pre-selected.
+          setTagDrafts(clientTagsOf(d.conversation));
+          setTagFilter('');
         }
         setList(x => x.map(c => c.phone === phone ? { ...c, unreadCount: 0 } : c)); }
       else setNotice(d.error || 'Conversation load failed');
@@ -280,7 +291,7 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
         setConv(d.conversation); setReplyWindow(d.replyWindow); setNotice(okMsg); loadList();
         if (body.action === 'tag') {
           tagDirtyRef.current = false;
-          setTagDraft(d.conversation.clientTag || '');
+          setTagDrafts(clientTagsOf(d.conversation));
         }
         setMenuOpen(false);
       }
@@ -291,7 +302,8 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
     if (!conv || !isAdminMgr) return;
     setMenuOpen(false);
     const label = `${conv.name || 'WhatsApp Customer'} (${conv.phone})`;
-    if (!window.confirm(`Delete chat history with ${label}?\n\nThis clears messages, unread count, preview and media references only. The client tag${conv.clientTag ? ` (${conv.clientTag})` : ''}, AI pause/takeover and greeting state will remain. Tickets, AWB Master rows, AI token usage and audit history will NOT be deleted.\n\nThis cannot be undone.`)) return;
+    const savedTags = clientTagsOf(conv);
+    if (!window.confirm(`Delete chat history with ${label}?\n\nThis clears messages, unread count, preview and media references only. The client tags${savedTags.length ? ` (${savedTags.join(', ')})` : ''}, AI pause/takeover and greeting state will remain. Tickets, AWB Master rows, AI token usage and audit history will NOT be deleted.\n\nThis cannot be undone.`)) return;
     setBusy(true);
     try {
       const r = await fetch('/api/conversations', { method: 'POST',
@@ -303,9 +315,11 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
       setList(x => x.map(c => c.phone === conv.phone
         ? { ...c, unreadCount: 0, lastMessageAt: '', lastMessagePreview: '',
             lastMessageDirection: '', lastMessageStatus: '', lastMessageSource: '', messageCount: 0,
+            clientTags: clientTagsOf(d.conversation),
             clientTag: d.conversation.clientTag || c.clientTag || '' }
         : c));
-      setNotice(`Chat history deleted: ${label}. Client tag remains${d.conversation.clientTag ? ': ' + d.conversation.clientTag : ''}.`);
+      const remainingTags = clientTagsOf(d.conversation);
+      setNotice(`Chat history deleted: ${label}. Client tags remain${remainingTags.length ? ': ' + remainingTags.join(', ') : ''}.`);
     } catch (e) { setNotice('Delete chat history failed: ' + e.message); }
     finally { setBusy(false); }
   }
@@ -327,7 +341,10 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
               <span className="avatar">{initials(c.name)}</span>
               <span className="conv-item-main">
                 <b>{c.name || 'WhatsApp Customer'}</b>
-                <span className="conv-phone">{c.phone}{c.clientTag ? ' · ' : ''}{c.clientTag && <span className="badge open">{c.clientTag}</span>}{c.aiPaused ? ' · AI paused' : ''}</span>
+                <span className="conv-phone">{c.phone}
+                  {clientTagsOf(c).map(tag => (
+                    <span key={tag} className="badge open conv-list-tag">{tag}</span>))}
+                  {c.aiPaused ? ' · AI paused' : ''}</span>
                 <span className="conv-preview">
                   {c.lastMessageDirection === 'out' && (
                     <span title={c.lastMessageStatus || 'sent'}
@@ -363,8 +380,9 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
               <div className="conv-head-meta">
                 <span>{conv.phone}</span>
                 <span>Last {(conv.messages || []).length} messages</span>
-                {conv.clientTag
-                  ? <span className="badge open conv-tag-chip">Client: {conv.clientTag}</span>
+                {clientTagsOf(conv).length
+                  ? clientTagsOf(conv).map(tag => (
+                      <span key={tag} className="badge open conv-tag-chip">Client: {tag}</span>))
                   : <span>Untagged / Walk-in</span>}
                 <span>{conv.paused ? 'AI paused (human takeover)' : 'AI active'}</span>
               </div>
@@ -383,31 +401,79 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
                 <div id="conversation-options-menu" className="conv-menu-panel"
                   role="dialog" aria-label="Conversation options">
                   <section className="conv-menu-section" aria-labelledby="conv-menu-tag-title">
-                    <h3 id="conv-menu-tag-title">Client tag</h3>
+                    <h3 id="conv-menu-tag-title">Client tags</h3>
                     {isAdminMgr ? <>
-                      <label className="small" htmlFor="conv-client-tag">Tagged client</label>
-                      <select id="conv-client-tag" value={tagDraft}
-                        onChange={e => { tagDirtyRef.current = true; setTagDraft(e.target.value); }}>
-                        <option value="">Untagged / Walk-in</option>
-                        {(conv.clientOptions || []).map(o => <option key={o} value={o}>{o}</option>)}
-                      </select>
+                      <p className="small conv-menu-note">
+                        Select every client this chat represents. Master Access can
+                        raise complaints for any client AWB. Status is shared with
+                        everyone; tags control complaint tickets only.
+                      </p>
+                      {tagDrafts.length > 0 && (
+                        <div className="conv-selected-tags" aria-label="Selected client tags">
+                          {tagDrafts.map(tag => (
+                            <span key={tag} className="chip conv-selected-tag">
+                              {tag}
+                              <button type="button" aria-label={'Remove tag ' + tag}
+                                title={'Remove tag ' + tag}
+                                onClick={() => { tagDirtyRef.current = true;
+                                  setTagDrafts(tagDrafts.filter(t => t !== tag)); }}>×</button>
+                            </span>))}
+                        </div>)}
+                      <input className="conv-tag-filter" type="search"
+                        aria-label="Filter client tags" placeholder="Filter clients..."
+                        value={tagFilter} onChange={e => setTagFilter(e.target.value)} />
+                      <div className="conv-tag-options" role="group" aria-label="Client tag options">
+                        {[MASTER_ACCESS_TAG,
+                          ...(conv.clientOptions || []).filter(o => o !== MASTER_ACCESS_TAG)]
+                          .filter(o => !tagFilter.trim() ||
+                            o.toLowerCase().includes(tagFilter.trim().toLowerCase()))
+                          .map(option => {
+                            const suggestion = (conv.suggestedTags || [])
+                              .find(x => x.clientTag === option);
+                            const checked = tagDrafts.includes(option);
+                            return (
+                              <label key={option}
+                                className={'conv-tag-option' + (checked ? ' checked' : '')}>
+                                <input type="checkbox" checked={checked}
+                                  onChange={() => { tagDirtyRef.current = true;
+                                    setTagDrafts(checked
+                                      ? tagDrafts.filter(t => t !== option)
+                                      : [...tagDrafts, option]); }} />
+                                <span>{option}</span>
+                                {option === MASTER_ACCESS_TAG &&
+                                  <small>Complaints for any client</small>}
+                                {suggestion && <small>Suggested · {suggestion.count} AWB{suggestion.count === 1 ? '' : 's'}</small>}
+                              </label>);
+                          })}
+                      </div>
                       {(conv.suggestedTags || []).length > 0 && (
                         <div className="conv-menu-suggestions">
                           <span>Suggested from AWB Master:</span>
-                          {(conv.suggestedTags || []).map(x => (
-                            <button key={x.clientTag} type="button" className="chip"
-                              onClick={() => { tagDirtyRef.current = true; setTagDraft(x.clientTag); }}>
-                              {x.clientTag} ({x.count})
-                            </button>))}
+                          {(conv.suggestedTags || []).map(x => {
+                            const selected = tagDrafts.includes(x.clientTag);
+                            return (
+                              <button key={x.clientTag} type="button"
+                                className={'chip' + (selected ? ' chip-selected' : '')}
+                                aria-pressed={selected}
+                                onClick={() => { tagDirtyRef.current = true;
+                                  setTagDrafts(selected
+                                    ? tagDrafts.filter(t => t !== x.clientTag)
+                                    : [...tagDrafts, x.clientTag]); }}>
+                                {x.clientTag} ({x.count})
+                              </button>);
+                          })}
                         </div>)}
                       <button type="button" className="btn conv-menu-action" disabled={busy}
                         onClick={() => postAction(
-                          { action: 'tag', phone: conv.phone, clientTag: tagDraft },
-                          tagDraft ? 'Client tag saved: ' + tagDraft : 'Client tag removed.')}>
-                        Save tag
+                          { action: 'tag', phone: conv.phone, clientTags: tagDrafts },
+                          tagDrafts.length ? 'Client tags saved: ' + tagDrafts.join(', ')
+                            : 'Client tags removed.')}>
+                        Save tags
                       </button>
                     </> : <p className="small conv-menu-note">
-                      {conv.clientTag ? 'Tagged client: ' + conv.clientTag : 'Untagged / Walk-in'}
+                      {clientTagsOf(conv).length
+                        ? 'Tagged clients: ' + clientTagsOf(conv).join(', ')
+                        : 'Untagged / Walk-in'}
                       {' · '}Tag change: Admin/Manager only
                     </p>}
                   </section>
@@ -450,7 +516,7 @@ export default function Conversations({ setNotice, user, onOpenTicket }) {
                       aria-labelledby="conv-menu-danger-title">
                       <h3 id="conv-menu-danger-title">Chat history</h3>
                       <p className="small conv-menu-note">
-                        Deletes messages only. The client tag will remain.
+                        Deletes messages only. The client tags will remain.
                       </p>
                       <button type="button" className="btn danger conv-menu-action"
                         disabled={busy} onClick={deleteConv}>

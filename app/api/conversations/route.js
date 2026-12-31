@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureSeed } from '@/lib/seed';
 import { currentUser } from '@/lib/auth';
-import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTag, setConversationAiEnabled, clearConversationHistory, sendConversationMedia } from '@/lib/conversations';
+import { listConversations, getConversation, sendConversationReply, conversationReplyWindow, setConversationClientTags, setConversationAiEnabled, clearConversationHistory, sendConversationMedia } from '@/lib/conversations';
 
 // WhatsApp Conversations: visible to every logged-in user.
 export async function GET(req) {
@@ -24,7 +24,8 @@ export async function GET(req) {
     lastMessageStatus: c.lastMessageStatus || '',
     lastMessageSource: c.lastMessageSource || '',
     lastIncomingAt: c.lastIncomingAt, awbs: c.awbs || [],
-    clientTag: c.clientTag || '', suggestedTags: c.suggestedTags || [],
+    clientTags: c.clientTags || [], clientTag: c.clientTag || '',
+    suggestedTags: c.suggestedTags || [],
     aiEnabled: c.aiEnabled, aiPaused: c.paused, aiPausedUntil: c.aiPausedUntil || '',
     ticketLinks: c.ticketLinks || [],
     messageCount: (c.messages || []).length,
@@ -52,7 +53,11 @@ export async function POST(req) {
     }
     const body = await req.json().catch(() => ({}));
     if (body.action === 'tag') {
-      const conversation = await setConversationClientTag(body.phone, body.clientTag, user);
+      // Multi-tag checklist sends clientTags[]; legacy single clientTag
+      // still works. Admin/Manager is enforced in the lib, not just UI.
+      const conversation = await setConversationClientTags(body.phone,
+        Array.isArray(body.clientTags) ? body.clientTags
+          : (body.clientTag ? [body.clientTag] : []), user);
       return NextResponse.json({ ok: true, conversation,
         replyWindow: conversationReplyWindow(conversation) });
     }

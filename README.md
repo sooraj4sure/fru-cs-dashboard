@@ -261,9 +261,13 @@ not-configured result with the preview.
 ## Evening mails — 5 PM client MIS + courier chasing (AWB Master)
 Daily 17:00 IST, two HTML mail sets from AWB Master rows, sent directly
 via Zoho SMTP (SMTP_PASS etc., same as dashboard replies):
-1. **Client MIS** — one mail per client: active AWBs + delivered today
-   IST, summary counts, MIS table (AWB, Order/Ref, Courier, Destination,
-   Stage, Status, Location, Last scan, Expected delivery).
+1. **Client MIS** — one mail per client with only the AWBs that client
+   raised an open customer ticket against (active + delivered today IST;
+   proactive-only AWBs excluded, AWB with both included once; other
+   clients' tickets and Closed/Sent/Trash/ignored tickets excluded;
+   Master Access tickets count under the AWB owner). Summary counts, MIS
+   table (AWB, Order/Ref, Courier, Destination, Stage, Status, Location,
+   Last scan, Expected delivery).
 2. **Courier chasing** — one mail per courier partner/account: only
    delayed / stuck 48h / NDR / RTO / exception / not-found AWBs, asking
    reason + corrective action + resolution timeline by reply.
@@ -272,9 +276,9 @@ admin): add client + courier contacts (comma-separated emails, per-
 contact on/off), set test email, Preview (missing contacts + stale
 status warnings, nothing sent), Send test mails (all redirected to the
 test email with [TEST] subject + intended recipient noted, no CC),
-then tick Enabled + Save. Contacts are never guessed; consignee email
-is never used as client email (explicit `Client_Email` import column
-is supported). Missing/disabled contacts are skipped and reported.
+then tick Enabled + Save. Contacts are never guessed; client email comes only from saved evening-mail
+contacts (never consignee email, never the upload file). Missing/disabled
+contacts are skipped and reported.
 Duplicate guard: one successful mail per IST date + type + group +
 recipient (`mail_runs` collection); failures can retry.
 Trigger: local n8n Workflow 07 (`07-fru-evening-mails-5pm.json`,
@@ -301,12 +305,17 @@ webhook routes, or data model changes. Redeploy: push to GitHub / redeploy on Ve
 Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
 **AWB Master** tab; agents/accounts cannot see it or call its APIs (403).
 
-1. Upload the day's Excel (.xlsx) or paste rows with a header row. Only AWB is
-   required; recognised columns include order no, client/merchant, vendor,
-   B2B/B2C/C2C, booking date, destination/pincode, consignee name/phone/email,
-   COD amount, value and expected delivery date. Duplicates are skipped and
-   error rows are listed with row number + reason. Re-uploading the same file
-   inserts 0 new rows.
+1. Upload the day's Excel (.xlsx) or paste rows. The file MUST contain the
+   exact headers `AWB_NO`, `CLIENT_NAME`, `ORDER_NO` (exact spelling/case,
+   surrounding spaces trimmed; header row may sit below title rows). Extra
+   columns are ignored — only these three are imported (AWB, client name,
+   order no). No other columns are needed: status/courier/dates are fetched
+   by the system and client email contacts are saved separately in Evening
+   Mails settings. Missing/misspelled header rejects the whole file with
+   "File format is wrong. Please upload correct file." and imports nothing.
+   Duplicates are skipped, re-upload preserves existing tracking/lot fields,
+   and error rows are listed with row number + reason. (Blue Dart paste-import
+   and Bulk Status are separate and unchanged.)
 2. If no file is uploaded today (IST) by `AWB_UPLOAD_CUTOFF_HOUR` (default 12),
    AWB Master + Admin show an alert banner and the evening summary email
    carries an ALERT line.
@@ -575,13 +584,13 @@ using existing `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` env only,
 respecting the 24-hour reply window. Outgoing media is stored with media ID,
 filename, MIME type, size and caption for chat preview/document open/download
 and ticket log; human file sending does not pause Siya AI.
-Storage `whatsapp_conversations` keyed by phone, **last 30 messages per
+Storage `whatsapp_conversations` keyed by phone, **last 200 messages per
 client** (older auto-removed from conversation storage only; ticket history
 untouched). Records incoming (including no-AWB pending), auto
 greeting/noted/ask-AWB, agent ticket replies/Ask-AWB and conversation
 replies; dedupe by Meta message ID; delivery ticks update from webhook
 statuses. Existing WhatsApp tickets + `whatsapp_days` pending/auto replies
-backfill on first load (deduped, capped 30).
+backfill on first load (deduped, capped 200).
 The chat header stays compact (avatar, name, phone, message count, client
 tag, AI status and reply-window status). Client-tag editing/suggestions,
 Pause/Resume AI, linked tickets and **Delete chat history** live inside the
@@ -628,22 +637,31 @@ Safety is enforced in code, not by Claude:
 - Upload the **AWB Master master file with client names** first. That file is
   the primary AWB ownership source, including Blue Dart. Courier/portal
   client names are secondary only and never override the master file.
-- In **Conversations**, Admin/Manager tags each chat to a client from the
-  AWB Master client list. The system suggests tags from AWBs the customer
-  sent (candidates with counts) but never auto-assigns. Tag is visible to
-  all logged-in users. Many representatives can share the same client tag.
-- Status is shared only when chat tag matches the AWB Master client for that
-  AWB. Mismatch: no status, internal ticket says Client A is asking Client
-  B's AWB details (customer reply reveals neither). Untagged/walk-in: no
-  status, AI asks company/query/AWB and raises a walk-in ticket. AWB not in
-  AWB Master: reply only says ticket raised/request forwarded to team.
+- In **Conversations**, Admin/Manager tags each chat with one or more client
+  tags from the AWB Master client list (one person can represent multiple
+  clients), plus a special **Master Access** tag that allows complaint
+  tickets for every AWB. The system suggests tags from AWBs the customer
+  sent (candidates with counts) but never auto-assigns. Tags are visible to
+  all logged-in users; many representatives can share the same client tag.
+- **Status is unlocked**: any customer (tagged, untagged, multi-tag or
+  Master Access) gets courier status for any AWB, even one not in AWB
+  Master if the courier can track it. Only status facts are shared (no COD,
+  address, phone, consignee or internal notes).
+- **Complaint tickets are ownership-gated**: a complaint/escalation ticket
+  is raised only when the AWB's AWB Master `CLIENT_NAME` matches one of the
+  chat's tags, or the chat has Master Access. Mismatch: no complaint ticket
+  and the reply says the AWB does not belong to the customer's tagged
+  client(s) so a complaint cannot be raised (owner never revealed; status
+  still shared if asked). Untagged: no complaint ticket yet, AI asks the
+  company name to verify/tag. AWB not in AWB Master: request forwarded to
+  team for verification with a forwarded ticket.
 - Authorized AWBs are tracked immediately (Delhivery/Xpressbees/DTDC/LR).
   Blue Dart uses fresh AWB Master/agent status; stale/no status says
   checking/forwarded and re-queues the Blue Dart agent.
 - Every AWB gets a separate ticket (same open customer+AWB updates, no
   duplicate), with only that AWB's conversation log until manually closed:
   customer left, Siya AI/agent right, system events centred. Other-AWB and
-  unrelated chat stays only in the Conversations tab (full last-30 chat).
+  unrelated chat stays only in the Conversations tab (full last-200 chat).
   Multi-AWB ambiguous asks which AWB; "all" handles each.
 - Claude is the primary conversational writer and uses recent chat context
   to answer the customer's actual message naturally, acknowledging intent
@@ -669,8 +687,8 @@ Safety is enforced in code, not by Claude:
   Hello greeting goes only
   on the first AI reply of the IST day per phone; later replies are on
   point, with only a brief Hello if the customer greets.
-- Ownership-mismatch tickets show red mismatch tags in queue/detail plus a
-  red warning banner in ticket detail.
+- Old ownership-mismatch tickets (pre-unlock) keep their red tags/banner;
+  new mismatch complaints create no ticket.
 - Status-only AI resolution adds **Resolved by Siya AI** tag; ticket stays
   open for manual close. COD/refund/damage/lost/address change/cancel/
   angry/legal/billing/price/pickup changes escalate to team. AI answers
@@ -688,6 +706,6 @@ Safety is enforced in code, not by Claude:
 
 Setup: push latest zip → upload AWB Master master file with client names →
 tag clients in Conversations → Admin enables WhatsApp Siya AI automation →
-test untagged, tagged authorized, mismatch and not-in-master AWBs.
+test untagged status, mismatch status + blocked complaint, multi-tag/Master Access complaint, and not-in-master AWBs.
 Tests: `node --test tests/whatsapp-ai.test.mjs` (fake Claude/courier/sender,
 temp DB; no real WhatsApp/Claude/courier calls).

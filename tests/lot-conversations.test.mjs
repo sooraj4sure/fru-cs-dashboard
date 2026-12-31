@@ -17,6 +17,7 @@ const { handleIncoming } = await import('../lib/tickets.js');
 const { removeAwbLot, previewRemoveAwbLot, clearTrash, classifyLotTickets } =
   await import('../lib/awb.js');
 const { recordConversationMessage, getConversation, listConversations,
+  setConversationClientTags, clearConversationHistory,
   backfillWhatsAppConversations, sendConversationReply, capConversationMessages } =
   await import('../lib/conversations.js');
 
@@ -87,20 +88,20 @@ test('clear trash: agent blocked; manager clears only trashed, ignored/active ke
   assert.ok(await get('tickets', 'LT-multi'));
 });
 
-test('conversation cap 30 + dedupe by message id', async () => {
+test('conversation cap 200 + dedupe by message id', async () => {
   const phone = '919777777777';
-  for (let i = 1; i <= 35; i++) {
+  for (let i = 1; i <= 205; i++) {
     await recordConversationMessage({ phone, name: 'Cap Client', direction: 'in',
       text: 'msg ' + i, messageId: 'cap.' + i,
       at: new Date(Date.UTC(2026, 11, 30, 0, i)).toISOString() });
   }
-  await recordConversationMessage({ phone, direction: 'in', text: 'msg 35',
-    messageId: 'cap.35', at: new Date(Date.UTC(2026, 11, 30, 0, 35)).toISOString() });
+  await recordConversationMessage({ phone, direction: 'in', text: 'msg 205',
+    messageId: 'cap.205', at: new Date(Date.UTC(2026, 11, 30, 3, 25)).toISOString() });
   const conv = await getConversation(phone);
-  assert.equal(conv.messages.length, 30);
+  assert.equal(conv.messages.length, 200);
   assert.equal(conv.messages[0].text, 'msg 6');
-  assert.equal(conv.messages.at(-1).text, 'msg 35');
-  assert.equal(capConversationMessages(conv.messages).length, 30);
+  assert.equal(conv.messages.at(-1).text, 'msg 205');
+  assert.equal(capConversationMessages(conv.messages).length, 200);
 });
 
 const sent = [];
@@ -190,4 +191,25 @@ test('conversation reply: fake sender, appends open ticket, 24h guard', async ()
       now: now + 25 * 3600 * 1000 }),
     /template message is required/);
   assert.equal(sent.length, sentBefore);
+});
+
+test('multi-tags: search by any tag, delete history preserves all tags', async () => {
+  const phone = '919666666667';
+  await insert('awb_master', { id:'awb-36170000000701', awb:'36170000000701', client:'ABC Traders', vendor:'Delhivery' });
+  await insert('awb_master', { id:'awb-36170000000702', awb:'36170000000702', client:'XYZ Exports', vendor:'Delhivery' });
+  await recordConversationMessage({ phone, name:'Multi Tag Client', direction:'in',
+    text:'hello', messageId:'mt.1' });
+  const tagged = await setConversationClientTags(phone,
+    ['Master Access', 'ABC Traders', 'XYZ Exports'], mgr);
+  assert.deepEqual(tagged.clientTags, ['Master Access', 'ABC Traders', 'XYZ Exports']);
+  assert.equal(tagged.clientTag, 'ABC Traders');
+  assert.ok((await listConversations({ q:'XYZ Exports' })).some(c => c.phone === phone));
+  assert.ok((await listConversations({ q:'Master Access' })).some(c => c.phone === phone));
+  await assert.rejects(() => setConversationClientTags(phone, ['ABC Traders'], agent),
+    /Only Admin\/Manager/);
+  const cleared = await clearConversationHistory(phone, mgr);
+  assert.deepEqual(cleared.clientTags, ['Master Access', 'ABC Traders', 'XYZ Exports']);
+  const conv = await getConversation(phone);
+  assert.equal(conv.messages.length, 0);
+  assert.deepEqual(conv.clientTags, ['Master Access', 'ABC Traders', 'XYZ Exports']);
 });
