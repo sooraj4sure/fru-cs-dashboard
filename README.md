@@ -91,7 +91,7 @@ npm run dev                  # http://localhost:3000
    unset unless Chatomatic confirms header support.
 
 ## Direct WhatsApp send from dashboard
-Goal: support presses **Send this msg** in the dashboard and the approved
+Goal: support presses **Reply** in the dashboard and the approved
 message goes directly to the customer on WhatsApp (not only read/manual).
 Chatomatic's public send API endpoint/auth is NOT confirmed yet, so the
 dashboard uses a configurable adapter and does not invent an endpoint:
@@ -315,7 +315,10 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    "File format is wrong. Please upload correct file." and imports nothing.
    Duplicates are skipped, re-upload preserves existing tracking/lot fields,
    and error rows are listed with row number + reason. (Blue Dart paste-import
-   and Bulk Status are separate and unchanged.)
+   and Bulk Status are separate.) **Download sample file**
+   (`fru-awb-master-sample.csv`) gives exact headers only, no example rows —
+   fill rows below the headers and upload the CSV back, or use **Fill paste
+   box with sample headers** and paste rows below them.
 2. If no file is uploaded today (IST) by `AWB_UPLOAD_CUTOFF_HOUR` (default 12),
    AWB Master + Admin show an alert banner and the evening summary email
    carries an ALERT line.
@@ -330,7 +333,12 @@ Proactive shipment watch, separate from complaint tickets. Manager/Admin get an
    Publish/Activate the workflow). Evening summary cron stays daily
    19:00 IST. Rows are
    divided into stages: Booked, In Transit, Out for Delivery, Delivered, NDR,
-   RTO, Delayed, Exception, Unknown. Search/filter by AWB, client, order,
+   RTO, Delayed, Exception, Unknown. Office Closed / Unable To Deliver /
+   undelivered / consignee unavailable = NDR; Network Issues / exception =
+   Exception; delay wording or passed expected date = Delayed; any other
+   fetched non-empty status = In Transit — Unknown is only "no status yet"
+   (stored Unknown rows with a real status are corrected on read in Master,
+   Bulk, proactive tickets and evening mails). Search/filter by AWB, client, order,
    phone, stage, vendor, type, client and booking date.
 4. Anomaly auto-tickets (defaults): expected date passed = Delayed; no scan
    movement 48h = Stuck; NDR status = NDR/Address; RTO = RTO/Return;
@@ -384,6 +392,20 @@ Blue Dart has no usable tracking API for FR U (licence mismatch, 23 Dec
    Portal username/password live ONLY in agent `.env`, never Vercel/chat.
 5. Blue Dart rows are excluded from courier-API refresh (11-digit would
    misroute to Xpressbees B2B); Refresh all triggers the agent instead.
+6. **Blue Dart Bulk Tracking** (Bulk Status tab, separate card): paste or
+   upload (.xlsx/.csv/.txt) 11-digit AWBs into a temporary job (24h,
+   Admin/Manager). Duplicates removed, invalid numbers counted. Bulk AWBs
+   ride the same agent pending/update contract (pending includes them, so
+   the Agent Hub agent needs no code change; webhook trigger fires if
+   configured, otherwise the agent's ~90s poll picks them up). The UI polls
+   the job and shows queued/checking/received counts with a progress bar;
+   the results table and CSV contain only AWBs whose real status arrived
+   (partial CSV while waiting, complete CSV at the end) — pending AWBs are
+   never shown as Unknown placeholders, and offline/timeout shows
+   Retry / Keep waiting without fabricating status. Bulk never creates
+   tickets and never saves new AWB Master rows; an AWB already in Master
+   may have its status updated, with no proactive ticket from bulk.
+   Remove/clear job deletes the temporary job.
 
 
 ## Multi-courier tracking: 3 Delhivery + 2 Xpressbees + Xpressbees B2B + DTDC
@@ -552,16 +574,20 @@ as before. When ON, WhatsApp only:
 Tests: `node --test tests/whatsapp-auto-ack.test.mjs` (fake sender, temp
 file DB — no real WhatsApp sent).
 
-## AWB lot deletion -> Trash + Clear Trash
-AWB Master > Recent lots > **Remove lot** first shows a preview confirm:
-lot AWB count, tickets to Trash, tickets kept, already-trashed count.
-A ticket moves to Trash (soft delete, restorable, history/audit kept) only
-if it has at least one lot AWB and **every** AWB on the ticket
-(`proactiveAwb` + `awb` + `awbs[]`) belongs to the deleted lot — regardless
-of queue/status/assignee, including Sent/Closed/Ignored. A ticket also
-containing another lot's AWB is kept untouched; no-AWB tickets are never
-linked. Old lots with no saved AWB list and no matching rows report that
-limitation instead of guessing.
+## AWB lot deletion (permanent) + Clear Trash
+AWB Master > Recent lots > **Remove lot** (Admin/Manager only) first shows
+a preview confirm: lot AWB/Master-row counts, tickets to permanently
+delete (customer + proactive), multi-lot tickets kept, already-trashed
+count. Confirming **permanently deletes** the lot's AWB Master rows and
+every ticket whose AWBs (`proactiveAwb` + `awb` + `awbs[]`) are solely
+from this lot — customer + proactive, any status including
+Sent/Closed/Ignored/already-in-Trash. They do not go to Trash, cannot be
+restored, and cannot appear in future evening MIS. A ticket also
+containing another lot's AWB is kept, with this lot's AWBs stripped from
+its `awbs[]`/log association and its primary AWB moved to a remaining
+AWB; no-AWB tickets are never linked. WhatsApp conversation history is
+not deleted and `mail_runs` history is kept. Old lots with no saved AWB
+list and no matching rows report that limitation instead of guessing.
 Inside Support queue > **Trash** filter, Admin/Manager see **Clear Trash**
 (double confirm with count): permanently deletes only tickets currently in
 Trash. Active/ignored tickets are never touched. Agents cannot clear.
@@ -571,7 +597,9 @@ Trash. Active/ignored tickets are never touched. Agents cannot clear.
 Category, Assignee, Status, Courier partner and Service type in ticket
 detail are visible/editable as dropdowns **only for Admin**. Manager and
 Agent see clean read-only label/value rows — no dropdowns, nothing in that
-panel can be changed, and Close/Reopen ticket buttons are Admin-only too.
+panel can be changed. Manual Reopen is Admin-only; Reply / Reply and
+Close / Close ticket are workflow buttons for Agent, Manager and Admin
+(see Ticket reply + close lifecycle below).
 Server-enforced: `PATCH /api/tickets` rejects any Manager/Agent change to
 those five fields with 403, including a combined patch (whole request
 rejected, nothing updated). Bulk transfer is Admin-only (UI + route).
@@ -580,7 +608,39 @@ arranged and refresh tracking. Internal/system updates keep working and
 are not user patches: Siya AI/auto-ack ticket updates, tracking-refresh
 partner correction, reply-route Sent status, pickup-arranged and add-AWB
 status, AWB-lot Trash moves, and user-delete ticket transfer (Admin-only
-route). Manual WhatsApp mode no longer patches ticket Status.
+route). Manual WhatsApp mode records a manualReply; the server applies
+the Sent/Closed lifecycle (client never patches Status).
+
+## Ticket reply + close lifecycle
+
+Support reply area shows a **To:** line — recipient name + phone for
+WhatsApp tickets, recipient name + email address for Email tickets.
+Buttons are **Reply**, **Reply and Close** and **Close ticket**
+(Agent/Manager/Admin ticket viewers; dropdown fields above stay
+Admin-only, manual Reopen stays Admin-only).
+
+- **Reply** sends and moves a non-proactive ticket to **Sent** with the
+  full conversation log (proactive tickets stay in Proactive queue).
+  The manual reply is added to the ticket conversation log and, for
+  WhatsApp, to WhatsApp Conversations history; email replies are logged
+  on the ticket. Audit and delivery ticks are preserved.
+- **Reply and Close** sends first and closes only on send success; a
+  send failure leaves the ticket open and unclosed.
+- **Close ticket** alone works only after at least one substantive
+  customer-visible reply (human **Agent** or **Siya AI**); auto
+  greeting / ask-AWB / system entries do not count. The button is
+  disabled with “Send a reply first” and the server rejects otherwise
+  (Admin Status dropdown included). Proactive tickets can close
+  without a reply.
+- A new customer message for the same AWB (WhatsApp or Email, same
+  customer identity) reopens the same Sent/Closed non-proactive ticket
+  into the correct Main/Multi-AWB/No-AWB queue with status **Waiting**
+  and a visible **Reopened** tag, appends the message/log and clears
+  closed/sent fields — no duplicate ticket. Deleted/ignored/trash
+  tickets never auto-reopen and customer messages never merge into
+  proactive tickets. Siya AI replies on the reopened ticket; the
+  complaint gate still blocks mismatch complaints from creating or
+  reopening a complaint ticket, while status can reopen.
 
 ## WhatsApp Conversations tab (all logged-in users)
 Sidebar > **Conversations**: Apple/iPhone WhatsApp-style client list + chat

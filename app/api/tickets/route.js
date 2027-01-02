@@ -7,6 +7,11 @@ import { CATEGORIES, STATUSES, PARTNERS, SERVICE_TYPES } from '@/lib/constants';
 import { whatsappEnabled, ticketVisible } from '@/lib/features';
 import { normalizeTicketQueueSection, ticketQueueSection } from '@/lib/ticket-sections';
 import { ticketFieldLockError } from '@/lib/ticket-field-lock';
+import { canReplyOrClose, canCloseTicket, closeTicketBlockReason,
+  CLOSE_NEEDS_REPLY_MESSAGE, replyOutcomeStatus, reopenPatch,
+  queueSectionForAwbs, ticketAwbList } from '@/lib/ticket-lifecycle';
+import { outgoingSenderLabel } from '@/lib/sender-label';
+import { recordConversationMessage } from '@/lib/conversations';
 
 export async function GET(req) {
   await ensureSeed();
@@ -67,6 +72,69 @@ export async function PATCH(req) {
     return NextResponse.json({ ok: false, error: 'Ticket is ignored. Restore it from Admin > Ignored tickets first.' }, { status: 409 });
   }
 
+  // ---- Reply + close lifecycle (Part A) ----
+  // Close ticket / manual Reply are workflow actions for Agent, Manager
+  // and Admin ticket viewers; they are NOT the Admin-only Status dropdown
+  // field, so they do not go through body.status. Manual Reopen is
+  // Admin-only. Server enforces the substantive-reply close rule even
+  // for Admin (dropdown included, below); proactive tickets are exempt.
+  if (body.closeTicket === true) {
+    if (!canReplyOrClose(user)) return NextResponse.json({ ok: false, error: 'Close ticket is available to Agent, Manager and Admin ticket viewers.' }, { status: 403 });
+    const reason = closeTicketBlockReason(ticket);
+    if (reason) return NextResponse.json({ ok: false, error: reason }, { status: 409 });
+    patch.status = 'Closed'; patch.closedAt = now;
+    patch.completedBy = user.id; patch.closedBy = user.id;
+    log('ticket-closed', 'Closed by ' + (user.name || user.email));
+    auditAction = 'ticket-closed'; auditDetails = 'Closed by ' + (user.name || user.email);
+  }
+  if (body.reopenTicket === true) {
+    if (user.role !== 'admin') return NextResponse.json({ ok: false, error: 'Manual reopen is Admin only.' }, { status: 403 });
+    if (ticket.deletedAt) return NextResponse.json({ ok: false, error: 'Deleted ticket cannot be reopened. Restore it from Trash first.' }, { status: 400 });
+    if (!['Closed', 'Sent'].includes(ticket.status)) return NextResponse.json({ ok: false, error: 'Only a Sent or Closed ticket can be reopened.' }, { status: 400 });
+    const awbs = ticketAwbList(ticket);
+    Object.assign(patch, reopenPatch(ticket, { now,
+      queueSection: ticketQueueSection(ticket) === 'proactive'
+        ? 'proactive' : queueSectionForAwbs(awbs) }));
+    patch.status = awbs.length ? 'Waiting' : 'Waiting for AWB';
+    log('ticket-reopened', 'Manually reopened by Admin ' + (user.name || user.email));
+    auditAction = 'ticket-reopened'; auditDetails = 'Manual reopen by Admin';
+  }
+  if (body.manualReply === true) {
+    // Manual-mode reply (WhatsApp opened prefilled outside the dashboard
+    // because direct send is not configured): record the Agent reply in
+    // the ticket log + WhatsApp Conversations, then Reply -> Sent or
+    // Reply and Close -> Closed, same lifecycle as direct send.
+    if (!canReplyOrClose(user)) return NextResponse.json({ ok: false, error: 'Reply is available to Agent, Manager and Admin ticket viewers.' }, { status: 403 });
+    if (ticket.deletedAt) return NextResponse.json({ ok: false, error: 'Deleted ticket cannot be replied to. Restore it from Trash first.' }, { status: 400 });
+    const message = String(body.message || body.sentMessage || '').trim();
+    if (!message) return NextResponse.json({ ok: false, error: 'Reply message is required' }, { status: 400 });
+    const closeAfterReply = Boolean(body.closeAfterReply);
+    const status = replyOutcomeStatus(ticket, { closeAfterReply });
+    const ticketAwbs = ticketAwbList(ticket);
+    const entry = { from: 'agent', source: 'agent', kind: 'reply', manual: true,
+      channel: ticket.channel || '', to: ticket.phone || ticket.email || '',
+      agentName: user.name || 'Agent', senderName: user.name || 'Agent',
+      senderLabel: outgoingSenderLabel({ direction: 'out', source: 'agent', agentName: user.name }),
+      text: message, at: now, messageId: '', ticketId: ticket.id,
+      awb: ticketAwbs[0] || '', awbs: ticketAwbs, deliveryStatus: '' };
+    patch.status = status; patch.sentMessage = message;
+    patch.sentAt = now; patch.sentBy = user.id;
+    if (status === 'Closed') { patch.closedAt = now; patch.completedBy = user.id; patch.closedBy = user.id; }
+    if (status === 'Sent') { patch.closedAt = ''; patch.completedBy = ''; patch.closedBy = ''; }
+    patch.messages = [...(ticket.messages || []), entry];
+    patch.conversationLog = [...(ticket.conversationLog || ticket.messages || []), entry];
+    log(closeAfterReply ? 'reply-and-close' : 'reply-sent', 'manual: ' + message.slice(0, 120));
+    if (closeAfterReply) log('ticket-closed', 'Closed after manual reply by ' + (user.name || user.email));
+    auditAction = closeAfterReply ? 'reply-and-close' : 'reply-sent';
+    auditDetails = `Agent: ${user.name || 'Agent'} (${user.email || 'unknown'}) · manual: ${message.slice(0, 120)}`;
+    if (ticket.channel === 'WhatsApp' && ticket.phone) {
+      try { await recordConversationMessage({ phone: ticket.phone, name: ticket.client,
+        direction: 'out', text: message, at: now, status: 'sent', ticketId: ticket.id,
+        awbs: ticketAwbs, source: 'agent', agentName: user.name || 'Agent',
+        senderName: user.name || 'Agent', countUnread: false }); } catch {}
+    }
+  }
+
   if (body.deleted !== undefined) {
     if (!isAdminMgr) return NextResponse.json({ ok: false, error: 'Only admin/manager can delete or restore' }, { status: 403 });
     const fromIgnored = Boolean(ticket.ignoredAt && body.deleted);
@@ -92,9 +160,26 @@ export async function PATCH(req) {
     log('assigned', `Assignee -> ${body.assigneeId || 'unassigned'}`);
   }
   if (body.status && STATUSES.includes(body.status) && body.status !== ticket.status) {
+    // Admin Status dropdown cannot bypass the close rule: non-proactive
+    // tickets close only after a substantive Agent/Siya AI reply.
+    if (body.status === 'Closed' && !canCloseTicket(ticket)) {
+      return NextResponse.json({ ok: false, error: CLOSE_NEEDS_REPLY_MESSAGE }, { status: 409 });
+    }
     patch.status = body.status;
-    if (body.status === 'Closed') { patch.closedAt = now; patch.completedBy = user.id; }
-    if (ticket.status === 'Closed' && body.status !== 'Closed') { patch.closedAt = ''; patch.completedBy = ''; }
+    if (body.status === 'Closed') { patch.closedAt = now; patch.completedBy = user.id; patch.closedBy = user.id; }
+    if (ticket.status === 'Closed' && body.status !== 'Closed') {
+      patch.closedAt = ''; patch.completedBy = ''; patch.closedBy = '';
+      if (['Waiting', 'Waiting for AWB', 'In Progress'].includes(body.status)) {
+        // Manual reopen via Admin dropdown: same Reopened lifecycle.
+        const awbs = ticketAwbList(ticket);
+        Object.assign(patch, reopenPatch(ticket, { now,
+          queueSection: ticketQueueSection(ticket) === 'proactive'
+            ? 'proactive' : queueSectionForAwbs(awbs) }));
+        patch.status = body.status;
+        log('ticket-reopened', 'Manually reopened by Admin ' + (user.name || user.email));
+        auditAction = 'ticket-reopened'; auditDetails = 'Manual reopen by Admin';
+      }
+    }
     log('status-changed', `${ticket.status} -> ${body.status}`);
   }
   if (body.awb) {
@@ -115,7 +200,7 @@ export async function PATCH(req) {
     if (ticket.status === 'Waiting') patch.status = 'In Progress';
     log('pickup-arranged', 'Pickup arranged by ' + user.name);
   }
-  if (body.sentMessage !== undefined) { patch.sentMessage = body.sentMessage; log('reply-sent', String(body.sentMessage).slice(0,120)); }
+  if (body.sentMessage !== undefined && body.manualReply !== true) { patch.sentMessage = body.sentMessage; log('reply-sent', String(body.sentMessage).slice(0,120)); }
   if (body.note) {
     patch.notes = [...(patch.notes || ticket.notes || []), { at: now, by: user.name, email: user.email, text: String(body.note) }];
     log('note-added', String(body.note).slice(0,120));

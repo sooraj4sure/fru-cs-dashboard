@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AWB_MASTER_SAMPLE_CSV, AWB_MASTER_SAMPLE_FILENAME } from '../lib/constants';
 
 const STAGES = ['Booked','In Transit','Out for Delivery','Delivered','NDR','RTO','Delayed','Exception','Unknown'];
 const fmtDate = (v) => { if (!v) return '-'; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
@@ -161,6 +162,13 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
   const [bulkRows, setBulkRows] = useState([]);
   const [bulkClient, setBulkClient] = useState('All');
   const [bulkProgress, setBulkProgress] = useState('');
+  // Blue Dart Bulk Tracking (separate temporary job, no tickets/Master)
+  const [bdBulkText, setBdBulkText] = useState('');
+  const [bdBulkJob, setBdBulkJob] = useState(null);
+  const [bdBulkBusy, setBdBulkBusy] = useState(false);
+  const [bdBulkPollError, setBdBulkPollError] = useState('');
+  const [bdBulkSnoozeUntil, setBdBulkSnoozeUntil] = useState(0);
+  const bdBulkDoneNotified = useRef('');
 
   async function load() {
     const r = await fetch('/api/awb-master');
@@ -187,6 +195,11 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
   async function onFile(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (/\.(csv|txt)$/i.test(file.name)) {
+      await importPayload({ fileName: file.name, text: await file.text() }, file.name);
+      e.target.value = '';
+      return;
+    }
     const buf = await file.arrayBuffer();
     let binary = ''; const bytes = new Uint8Array(buf);
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -294,6 +307,112 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     await runBulk({ fileName: file.name, xlsxBase64: btoa(binary) }, file.name);
     e.target.value = '';
   }
+  // ---- Blue Dart Bulk Tracking ----
+  async function bdBulkCall(payload) {
+    const r = await fetch('/api/awb-master/bluedart-bulk', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    const d = await r.json();
+    if (!d.ok) { const e = new Error(d.error || 'Blue Dart bulk tracking failed'); e.data = d; throw e; }
+    return d;
+  }
+  async function createBdBulk(payload, label) {
+    setBdBulkBusy(true); setBdBulkPollError(''); setBdBulkSnoozeUntil(0);
+    try {
+      const d = await bdBulkCall({ action: 'create', ...payload });
+      bdBulkDoneNotified.current = '';
+      setBdBulkJob(d.job);
+      setNotice(`Blue Dart bulk: ${d.job.total} AWBs queued` +
+        (d.job.duplicates ? `, ${d.job.duplicates} duplicates removed` : '') +
+        (d.job.invalidCount ? `, ${d.job.invalidCount} invalid numbers ignored` : '') +
+        '. ' + (d.agentTrigger?.triggered ? 'Agent triggered now.'
+          : 'Agent will pick this up on its next poll (about 2 minutes).') +
+        ' No tickets will be created and nothing is saved to AWB Master.');
+    } catch (e) {
+      const d = e.data || {};
+      setNotice('Blue Dart bulk: ' + e.message +
+        (d.invalidCount ? ` (${d.invalidCount} invalid numbers ignored)` : '') +
+        (d.duplicates ? ` (${d.duplicates} duplicates)` : ''));
+    }
+    setBdBulkBusy(false);
+  }
+  async function onBdBulkFile(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (/\.xlsx$/i.test(file.name)) {
+      const buf = await file.arrayBuffer();
+      let binary = ''; const bytes = new Uint8Array(buf);
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      await createBdBulk({ fileName: file.name, xlsxBase64: btoa(binary) }, file.name);
+    } else {
+      await createBdBulk({ fileName: file.name, text: await file.text() }, file.name);
+    }
+    e.target.value = '';
+  }
+  async function retryBdBulk() {
+    if (!bdBulkJob) return;
+    setBdBulkBusy(true); setBdBulkPollError(''); setBdBulkSnoozeUntil(0);
+    try {
+      const d = await bdBulkCall({ action: 'retry', jobId: bdBulkJob.id });
+      setBdBulkJob(d.job);
+      setNotice(`Blue Dart bulk retry: ${d.requeued} failed AWB(s) requeued. ` +
+        (d.agentTrigger?.triggered ? 'Agent triggered now.' : 'Agent will pick this up on its next poll.'));
+    } catch (e) { setBdBulkPollError(e.message); setNotice('Blue Dart bulk retry failed: ' + e.message); }
+    setBdBulkBusy(false);
+  }
+  async function clearBdBulk() {
+    if (!bdBulkJob) { setBdBulkText(''); return; }
+    if (!window.confirm('Remove this Blue Dart bulk job? Received results on screen will be cleared. AWB Master and tickets are not affected.')) return;
+    setBdBulkBusy(true);
+    try {
+      await bdBulkCall({ action: 'clear', jobId: bdBulkJob.id });
+      setBdBulkJob(null); setBdBulkText(''); setBdBulkPollError('');
+      setNotice('Blue Dart bulk job removed. Paste the next lot fresh, it will not merge.');
+    } catch (e) { setNotice('Remove bulk job failed: ' + e.message); }
+    setBdBulkBusy(false);
+  }
+  // Resume the latest temporary job when the Bulk Status tab opens.
+  useEffect(() => {
+    if (!bulkOnly) return;
+    bdBulkCall({ action: 'latest' }).then(d => { if (d.job) setBdBulkJob(d.job); }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulkOnly]);
+  // Poll while real statuses are still arriving. Pending AWBs stay in
+  // the loading counts only - never shown as Unknown placeholder rows.
+  useEffect(() => {
+    if (!bdBulkJob || bdBulkJob.pending === 0) return undefined;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const d = await bdBulkCall({ action: 'get', jobId: bdBulkJob.id });
+        if (stopped) return;
+        setBdBulkPollError('');
+        setBdBulkJob(d.job);
+        if (d.job.complete && bdBulkDoneNotified.current !== d.job.id) {
+          bdBulkDoneNotified.current = d.job.id;
+          setNotice(`Blue Dart bulk complete: ${d.job.received} of ${d.job.total} statuses received. No tickets created, no new AWB Master rows.`);
+        }
+      } catch (e) {
+        if (!stopped) setBdBulkPollError(e.message);
+      }
+    }, 5000);
+    return () => { stopped = true; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bdBulkJob?.id, bdBulkJob?.pending]);
+  const bdBulkLastActivity = bdBulkJob
+    ? Math.max(new Date(bdBulkJob.createdAt || 0).getTime(),
+        new Date(bdBulkJob.lastUpdateAt || 0).getTime()) : 0;
+  const bdBulkStale = Boolean(bdBulkJob && bdBulkJob.pending > 0 &&
+    Date.now() - bdBulkLastActivity > 180000 && Date.now() > bdBulkSnoozeUntil);
+  const bdBulkShowWait = bdBulkStale || Boolean(bdBulkPollError);
+
+  function downloadAwbMasterSample() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([AWB_MASTER_SAMPLE_CSV], { type: 'text/csv;charset=utf-8' }));
+    a.download = AWB_MASTER_SAMPLE_FILENAME;
+    a.click(); URL.revokeObjectURL(a.href);
+    setNotice('Sample downloaded: ' + AWB_MASTER_SAMPLE_FILENAME +
+      ' (exact headers only, no example rows). Fill your AWBs below the headers, then upload.');
+  }
   async function removeLot(batch) {
     setBusy(true);
     try {
@@ -304,21 +423,22 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
       if (!pd.ok) { setNotice(pd.error || 'Remove lot preview failed'); setBusy(false); return; }
       const pv = pd.preview;
       const ok = window.confirm(
-        `Remove lot "${pv.fileName}"?\n\n` +
-        `Lot AWBs: ${pv.lotAwbCount} (${pv.rowsToRemove} AWB Master rows will be deleted)\n` +
-        `Tickets moved to Trash: ${pv.ticketsToTrash}\n` +
-        `Tickets kept (also contain AWBs from another lot): ${pv.ticketsKeptMultiLot}\n` +
-        `Tickets already in Trash: ${pv.ticketsAlreadyTrashed}` +
+        `PERMANENTLY delete lot "${pv.fileName}"? This cannot be undone.\n\n` +
+        `Lot AWBs: ${pv.lotAwbCount} (${pv.rowsToRemove} AWB Master rows will be permanently deleted)\n` +
+        `Tickets permanently deleted (only this lot's AWBs, any status incl. Sent/Closed/Trash): ${pv.ticketsToDelete}` +
+        ` (${pv.customerTicketsToDelete} customer + ${pv.proactiveTicketsToDelete} proactive)\n` +
+        `Tickets kept (also contain another lot's AWBs; this lot's AWBs are removed from them): ${pv.ticketsKeptMultiLot}\n` +
+        `Of the deleted tickets, already in Trash: ${pv.ticketsAlreadyTrashed}` +
         (pv.limitation ? `\n\nNote: ${pv.limitation}` : '') +
-        `\n\nTrashed tickets can be restored from Trash, or permanently deleted with Clear Trash.`);
+        `\n\nDeleted tickets do NOT go to Trash and cannot be restored. WhatsApp conversation history is not deleted.`);
       if (!ok) { setBusy(false); return; }
       const r = await fetch('/api/awb-master/remove-lot', { method: 'POST',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ batchId: batch.id }) });
       const d = await r.json();
       if (!d.ok) { setNotice(d.error || 'Remove lot failed'); setBusy(false); return; }
-      setNotice(`Lot removed: ${d.fileName}, ${d.removedRows} AWB rows deleted, ` +
-        `${d.ticketsTrashed} ticket(s) moved to Trash, ${d.ticketsKeptMultiLot} multi-lot ticket(s) kept` +
-        (d.ticketsAlreadyTrashed ? `, ${d.ticketsAlreadyTrashed} already in Trash` : '') + '.');
+      setNotice(`Lot permanently deleted: ${d.fileName}, ${d.removedRows} AWB rows deleted, ` +
+        `${d.ticketsDeleted} ticket(s) permanently deleted, ${d.ticketsKeptMultiLot} multi-lot ticket(s) kept` +
+        (d.ticketsAlreadyTrashed ? ` (${d.ticketsAlreadyTrashed} were already in Trash)` : '') + '.');
       await load(); onChanged?.();
     } catch (e) { setNotice('Remove lot failed: ' + e.message); }
     setBusy(false);
@@ -336,6 +456,8 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
       ['Last Scan', r => r.lastScanAt || ''], ['Expected Delivery', r => r.expectedDate || ''],
       ['COD Amount', r => r.codAmount ?? ''], ['Value', r => r.value ?? ''],
       ['Consignee', r => r.consignee || ''], ['Phone', r => r.phone || ''],
+      ['Service', r => r.bdService || r.service || ''], ['Product Type', r => r.productType || ''],
+      ['Weight', r => r.weight || ''], ['Delivered Date', r => r.deliveredDate || ''],
       ['Last Checked', r => r.lastCheckedAt || '']];
     const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
     const sorted = [...list].sort((a, b) => String(a.clientName || a.client || '')
@@ -361,7 +483,7 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
     <div className="card">
       <div className="card-head"><h2>Bulk status check — separate, no tickets</h2></div>
       <p className="small">Admin/Manager only. Upload Excel or paste rows with AWB, client and vendor.
-        Live status is fetched for all AWBs: Delhivery C2C/B2B/LR, Xpressbees regular/B2B, and DTDC mixed in one file. Blue Dart is skipped here. Nothing is saved to AWB Master and <b>no tickets are created</b>.
+        Live status is fetched for all AWBs: Delhivery C2C/B2B/LR, Xpressbees regular/B2B, and DTDC mixed in one file. Blue Dart is skipped here — use Blue Dart Bulk Tracking below. Nothing is saved to AWB Master and <b>no tickets are created</b>.
         Then download all at once, or select one client and download only that client.</p>
       <label>Excel file<input type="file" accept=".xlsx" disabled={busy} onChange={onBulkFile} /></label>
       <label>Or paste rows (with header row)
@@ -403,7 +525,88 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
               <td>{fmtDate(r.expectedDate)}</td></tr>))}</tbody></table></div>
       </>)}
     </div>
-
+    <div className="card">
+      <div className="card-head"><h2>Blue Dart Bulk Tracking</h2>
+        {bdBulkJob && <span className={'badge ' + (bdBulkJob.complete ? 'done' : 'high')}>
+          {bdBulkJob.complete ? 'Complete' : 'Waiting for agent'}</span>}</div>
+      <p className="small">Admin/Manager only. Paste or upload 11-digit Blue Dart AWBs (messy text is fine;
+        duplicates are removed and invalid numbers are counted). The office-PC / Agent Hub agent fetches
+        real portal status through the existing pending/update flow. Results appear only when a real status
+        arrives — pending AWBs stay in the loading counts, never as Unknown rows.
+        <b> No tickets are created and no new AWB Master rows are saved</b> (an AWB already in Master may
+        have its status updated). This is a temporary job; remove it when done.</p>
+      <label>Upload file (.xlsx / .csv / .txt with Blue Dart AWBs)
+        <input type="file" accept=".xlsx,.csv,.txt" disabled={bdBulkBusy} onChange={onBdBulkFile} /></label>
+      <label>Or paste Blue Dart AWBs / message text
+        <textarea rows={4} value={bdBulkText} onChange={e => setBdBulkText(e.target.value)}
+          placeholder={'e.g. 53710656720, 58175458390, 58175470113'} /></label>
+      <div className="row">
+        <button className="btn primary" disabled={bdBulkBusy || !bdBulkText.trim()}
+          onClick={() => createBdBulk({ text: bdBulkText }, 'pasted AWBs')}>
+          {bdBulkBusy ? 'Working...' : 'Start Blue Dart bulk tracking'}</button>
+        {(bdBulkJob || bdBulkText) && <button className="btn" disabled={bdBulkBusy} onClick={clearBdBulk}>
+          Remove / clear job</button>}
+      </div>
+      {bdBulkJob && (<>
+        <div className="summary" style={{ marginTop: 10 }}>
+          <b>{bdBulkJob.complete ? 'Complete' : 'Loading statuses'}:</b>{' '}
+          {bdBulkJob.received} received · {bdBulkJob.checking} checking · {bdBulkJob.queued} queued
+          {bdBulkJob.failed ? ` · ${bdBulkJob.failed} failed` : ''} · {bdBulkJob.total} total
+          {bdBulkJob.duplicates ? ` · ${bdBulkJob.duplicates} duplicates removed` : ''}
+          {bdBulkJob.invalidCount ? ` · ${bdBulkJob.invalidCount} invalid ignored` : ''}
+          <div className="progress" style={{ marginTop: 8 }} role="progressbar"
+            aria-valuenow={bdBulkJob.received} aria-valuemin={0} aria-valuemax={bdBulkJob.total}>
+            <div className="progress-bar"
+              style={{ width: (bdBulkJob.total ? bdBulkJob.received / bdBulkJob.total * 100 : 0) + '%' }} />
+          </div>
+          {bdBulkJob.pending > 0 && <span className="small">
+            ⏳ Waiting for the Blue Dart agent: {bdBulkJob.pending} AWB(s) still to come
+            ({bdBulkJob.checking} checking, {bdBulkJob.queued} queued). This page checks every 5 seconds.
+            No status is shown until the real portal status arrives.</span>}
+          {bdBulkJob.failed > 0 && <><br /><span className="small">
+            Failed (agent reported): {bdBulkJob.failedRows.map(f => `${f.awb} (${f.error})`).join('; ')}
+          </span></>}
+        </div>
+        {bdBulkShowWait && <div className="summary" style={{ marginTop: 10 }} role="alert">
+          <b>{bdBulkPollError ? 'Could not check the bulk job just now.' :
+            'Still waiting — the Blue Dart agent may be offline or busy.'}</b>
+          <span className="small"> {bdBulkPollError || 'No new status for over 3 minutes. Nothing has been guessed or filled in.'}
+            {' '}You can retry (re-trigger the agent and requeue failed AWBs) or keep waiting.</span>
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="btn primary" disabled={bdBulkBusy} onClick={retryBdBulk}>Retry</button>
+            <button className="btn" disabled={bdBulkBusy}
+              onClick={() => { setBdBulkSnoozeUntil(Date.now() + 180000); setBdBulkPollError(''); }}>
+              Keep waiting</button>
+          </div>
+        </div>}
+        {!bdBulkShowWait && bdBulkJob.failed > 0 && bdBulkJob.pending === 0 && (
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn primary" disabled={bdBulkBusy} onClick={retryBdBulk}>
+              Retry failed AWBs ({bdBulkJob.failed})</button>
+          </div>)}
+        {bdBulkJob.results.length > 0 && (<>
+          <div className="row awb-filters">
+            <button className="btn primary" onClick={() => downloadCsv(bdBulkJob.results,
+              bdBulkJob.complete ? 'bluedart-bulk-complete' : 'bluedart-bulk-partial')}>
+              Download {bdBulkJob.complete ? 'complete' : 'partial'} CSV ({bdBulkJob.received} received)
+            </button>
+            <span className="small">{bdBulkJob.complete
+              ? 'All statuses received.'
+              : `Partial file: only the ${bdBulkJob.received} AWB(s) whose real status has arrived; ${bdBulkJob.pending + bdBulkJob.failed} still pending/failed are not in the CSV.`}</span>
+          </div>
+          <div className="table-wrap awb-table"><table>
+            <thead><tr><th>AWB</th><th>Client</th><th>Reference</th><th>Route</th><th>Stage</th><th>Status</th><th>Location</th><th>Expected</th></tr></thead>
+            <tbody>{bdBulkJob.results.slice(0, 300).map(r => (
+              <tr key={r.awb}><td><b>{r.awb}</b></td><td>{r.clientName || r.client || '-'}</td>
+                <td>{r.referenceNo || r.orderNo || '-'}</td>
+                <td>{r.from ? r.from + ' → ' : ''}{r.to || r.destination || '-'}</td>
+                <td><span className={stageClass(r.stage)}>{r.stage}</span></td>
+                <td>{r.status}</td><td>{r.location || '-'}</td>
+                <td>{fmtDate(r.expectedDate)}</td></tr>))}</tbody></table></div>
+          {bdBulkJob.results.length > 300 && <p className="small">Showing first 300 received — download the CSV for all.</p>}
+        </>)}
+      </>)}
+    </div>
   </>);
   if (bulkOnly) return bulkCard;
   if (!data) return <div className="skeleton skel-card"></div>;
@@ -429,14 +632,23 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
         Re-uploading an AWB updates its client name / order no and keeps its status, tracking and lot.
         Duplicates are skipped, error rows are listed. Tracking auto-refreshes 7/10/13/16 IST; anomalies raise
         distinct PROACTIVE tickets to agents automatically. Nothing is ever auto-sent to customers.</p>
-      <p className="small">Sample:<br />
-        <code>AWB_NO&nbsp;&nbsp;CLIENT_NAME&nbsp;&nbsp;ORDER_NO</code><br />
-        <code>36170000000001&nbsp;&nbsp;ABC Traders&nbsp;&nbsp;ORD-1001</code></p>
+      <p className="small">Sample file has only the exact headers
+        (<code>AWB_NO,CLIENT_NAME,ORDER_NO</code>) and no example rows, so uploading it untouched imports nothing.
+        Download it, fill your rows below the headers, and upload it back — or fill the paste box with the
+        sample headers and paste your rows below them.</p>
       <div className="row">
-        <label>Excel file<input type="file" accept=".xlsx" onChange={onFile} disabled={busy} /></label>
+        <button className="btn" disabled={busy} onClick={downloadAwbMasterSample}>
+          Download sample file ({AWB_MASTER_SAMPLE_FILENAME})</button>
+        <button className="btn" disabled={busy}
+          onClick={() => { setPaste(AWB_MASTER_SAMPLE_CSV);
+            setNotice('Paste box filled with sample headers. Paste your rows below the headers, then Import pasted rows.'); }}>
+          Fill paste box with sample headers</button>
+      </div>
+      <div className="row">
+        <label>Excel / CSV file<input type="file" accept=".xlsx,.csv,.txt" onChange={onFile} disabled={busy} /></label>
       </div>
       <label>Or paste rows — paste must include the exact headers AWB_NO, CLIENT_NAME, ORDER_NO (from Excel/Sheets)
-        <textarea placeholder={'AWB_NO\tCLIENT_NAME\tORDER_NO\n36170000000001\tABC Traders\tORD-1001'}
+        <textarea placeholder={'AWB_NO\tCLIENT_NAME\tORDER_NO\n(paste your rows below the headers)'}
           value={paste} onChange={e => setPaste(e.target.value)} /></label>
       <button className="btn" disabled={busy || !paste.trim()}
         onClick={() => importPayload({ fileName: 'paste', text: paste }, 'Paste import')}>Import pasted rows</button>
@@ -452,7 +664,7 @@ export default function AwbMaster({ setNotice, onChanged, bulkOnly = false }) {
             <span>{b.fileName} · {fmtDT(b.at)} · +{b.inserted} new, {b.duplicates} dup, {b.errorCount} err</span>
             <button className="btn ghost" disabled={busy} onClick={() => removeLot(b)}>Remove lot</button>
           </div>))}
-        <span>Remove a lot before next day upload so files do not merge. Tickets linked only to this lot move to Trash; tickets also containing another lot's AWBs are kept.</span>
+        <span>Remove a lot before next day upload so files do not merge. Lot deletion is permanent: its AWB Master rows and tickets linked only to this lot are permanently deleted (not Trash); tickets also containing another lot's AWBs are kept with this lot's AWBs removed. Conversation history is not deleted.</span>
       </div>}
     </div>
 

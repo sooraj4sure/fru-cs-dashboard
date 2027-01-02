@@ -5,6 +5,7 @@ import AwbMaster from './awb-master';
 import Conversations from './conversations';
 import { classifyTicketLogEntry, filterTicketLogEntries, isOwnershipMismatchTag, ticketHasOwnershipMismatch } from '../lib/ticket-log';
 import { isProactiveTicket, ticketMatchesQueueFilter, ticketQueueCounts, ticketQueueSection, PROACTIVE_TICKET_LABEL } from '../lib/ticket-sections';
+import { ticketRecipientLine, canCloseTicket, CLOSE_NEEDS_REPLY_MESSAGE, hasReopenedTag } from '../lib/ticket-lifecycle';
 
 const CATEGORIES = ['Pickup','NDR / Address','Delay / Stuck','Not Delivered','RTO / Return','COD / Payment','Damage / Lost','Tracking / Status','Booking / New Shipment','Address Change / Cancellation','Invoice / Billing','General Support'];
 const PARTNERS = ['Delhivery','Xpressbees','DTDC','Blue Dart','In-house','Other'];
@@ -286,13 +287,14 @@ export default function Page() {
   async function patchTicket(t, body, msg) {
     const r = await fetch('/api/tickets', { method:'PATCH', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id, ...body}) });
     const d = await r.json();
-    if (!d.ok) { setNotice(d.error || 'Update failed'); return; }
+    if (!d.ok) { setNotice(d.error || 'Update failed'); return false; }
     if (d.ticket?.ignoredAt) {
       setTickets(x=>{ const rest=x.filter(y=>y.id!==t.id);
         setSelectedId(cur=>cur===t.id ? (rest.find(y=>!y.deletedAt)?.id || rest[0]?.id || '') : cur); return rest; });
     } else setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
     if (msg) setNotice(msg);
     if (isAdminMgr) loadAll();
+    return true;
   }
   async function ignoreTicket(t) {
     await patchTicket(t, { ignore:true, ignoreReason:ignoreReason.trim() }, 'Ticket ignored. It is removed from your queue; Admin/Manager can review it under Admin > Ignored tickets.');
@@ -351,28 +353,48 @@ export default function Page() {
       setNotice('Claude is drafting...');
       let i=0; const full=d.draft||'';
       const timer=setInterval(()=>{ i+=4; setDrafts(x=>({...x,[t.id]:full.slice(0,i)}));
-        if(i>=full.length){ clearInterval(timer); setNotice('Draft ready ('+d.source+'). Edit it, then press Send this msg.'); } },14);
+        if(i>=full.length){ clearInterval(timer); setNotice('Draft ready ('+d.source+'). Edit it, then press Reply or Reply and Close.'); } },14);
     } catch { setNotice('Draft failed, write reply manually.'); }
     setBusy(false);
   }
-  async function sendReply(t) {
+  // Reply only sends (non-proactive -> Sent). Reply and Close sends
+  // first and closes only on send success; a failure leaves the ticket
+  // open and unclosed. Close ticket alone needs a substantive reply
+  // already sent (server enforces; proactive exempt).
+  async function sendReply(t, closeAfterReply = false) {
     const msg = drafts[t.id] || '';
     if (!msg.trim()) { setNotice('First draft or write the reply, then send.'); return; }
-    if (t.channel==='Email' || whatsappDirectSend) {
-      const r = await fetch('/api/tickets/reply', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({id:t.id,message:msg}) });
-      const d = await r.json();
-      if (!d.ok) { setNotice(d.error); return; }
-      setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
-      if (['chatomatic-whatsapp-sent','meta-whatsapp-sent'].includes(d.mode)) setNotice('WhatsApp message sent directly to customer from dashboard.');
-      else if (['n8n-email-sent','zoho-smtp-sent'].includes(d.mode)) setNotice('Email reply sent directly to customer.');
-      else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
-        setNotice('Email opened prefilled. Press send in mail app. (Connect n8n send webhook for auto-send.)'); }
-      else { window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
-        setNotice('Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.'); }
-    } else {
-      window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
-      await patchTicket(t, { sentMessage:msg }, 'Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp.');
+    if (t.channel==='WhatsApp' && !whatsappDirectSend) {
+      const opened = window.open('https://wa.me/'+String(t.phone||'').replace(/\D/g,'')+'?text='+encodeURIComponent(msg),'_blank');
+      if (!opened) { setNotice('WhatsApp could not be opened, so the reply was not recorded' + (closeAfterReply ? ' and the ticket was not closed.' : '.')); return; }
+      const ok = await patchTicket(t, { manualReply:true, sentMessage:msg, closeAfterReply },
+        closeAfterReply
+          ? 'Manual mode: WhatsApp opened prefilled — press send in WhatsApp. Ticket closed in dashboard.'
+          : 'Manual mode: WhatsApp opened with final edited message prefilled. Press send in WhatsApp. Ticket moved to Sent.');
+      if (ok) setDrafts(x=>({ ...x, [t.id]:'' }));
+      return;
     }
+    setBusy(true);
+    try {
+      const r = await fetch('/api/tickets/reply', { method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({ id:t.id, message:msg, closeAfterReply }) });
+      const d = await r.json();
+      if (!d.ok) { setNotice(d.error || 'Reply failed. Ticket was not closed.'); return; }
+      setTickets(x=>x.map(y=>y.id===t.id?d.ticket:y));
+      setDrafts(x=>({ ...x, [t.id]:'' }));
+      if (d.mode==='meta-whatsapp-sent') setNotice(closeAfterReply ? 'WhatsApp reply sent and ticket closed.' : 'WhatsApp message sent directly to customer from dashboard. Ticket moved to Sent.');
+      else if (['n8n-email-sent','zoho-smtp-sent'].includes(d.mode)) setNotice(closeAfterReply ? 'Email reply sent and ticket closed.' : 'Email reply sent directly to customer. Ticket moved to Sent.');
+      else if (t.channel==='Email') { window.open('mailto:'+(t.email||'')+'?subject='+encodeURIComponent('Re: '+(cleanSubject(t.subject)||'FR U Logistics support '+t.awb))+'&body='+encodeURIComponent(msg),'_blank');
+        setNotice('Email opened prefilled. Press send in mail app, then Close ticket. (Connect email sender for auto-send.)'); }
+      else setNotice(closeAfterReply ? 'Reply recorded in ticket log and ticket closed.' : 'Reply recorded in ticket log' + (isProactiveTicket(t) ? '.' : '. Ticket moved to Sent.'));
+    } catch(e) { setNotice('Reply failed: ' + e.message + (closeAfterReply ? ' Ticket was not closed.' : '')); }
+    setBusy(false);
+  }
+  async function closeTicket(t) {
+    await patchTicket(t, { closeTicket:true }, 'Ticket closed. Good work!');
+  }
+  async function reopenTicket(t) {
+    await patchTicket(t, { reopenTicket:true }, 'Ticket reopened.');
   }
   async function askAwb(t) {
     if (t.channel==='Email') {
@@ -631,6 +653,7 @@ export default function Page() {
                 <span className="badge">{t.channel}</span>
                 {(t.clientTags?.length?t.clientTags:(t.clientTag?[t.clientTag]:[])).map(tag=><span key={tag} className="badge open">Client: {tag}</span>)}
                 {(t.tags||[]).filter(isOwnershipMismatchTag).map(tag=><span key={tag} className="badge mismatch">{tag}</span>)}
+                {hasReopenedTag(t) && <span className="badge reopened-badge">Reopened</span>}
                 {t.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
                 <span className="badge">{t.serviceType||'C2C'}</span>
                 {whatsappEnabled && deliveryBadge(t)}
@@ -659,6 +682,7 @@ export default function Page() {
               <span className="badge">{selected.serviceType||'C2C'}</span>
               {selected.source && <span className="badge">{selected.source}</span>}
               {(selected.clientTags?.length?selected.clientTags:(selected.clientTag?[selected.clientTag]:[])).map(tag=><span key={tag} className="badge open">Client: {tag}</span>)}
+              {hasReopenedTag(selected) && <span className="badge reopened-badge">Reopened</span>}
               {selected.aiResolvedBySiya && <span className="badge done">Resolved by Siya AI</span>}
               {whatsappEnabled && deliveryBadge(selected)}
               <p className="small">Ticket {selected.id} · {selected.phone||selected.email||''} · Assignee: <b>{userName(selected.assigneeId)}</b></p>
@@ -735,14 +759,27 @@ export default function Page() {
                 <button className="btn" onClick={()=>{ if(manualAwb.trim()){ patchTicket(selected,{awb:manualAwb.trim()},'AWB added.'); setManualAwb(''); }}}>Add AWB</button></div></>}
 
               <hr/><b>Support reply</b>
+              <p className="reply-to">{ticketRecipientLine(selected)}</p>
               <p className="small">Claude drafts with shipment facts, human edits, human approves send.</p>
               <button className="btn" disabled={busy} onClick={()=>draftWithClaude(selected)}>Draft reply with Claude</button>
               <textarea placeholder="Write or edit reply here..." value={drafts[selected.id]||''} onChange={e=>setDrafts({...drafts,[selected.id]:e.target.value})} />
-              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Send this msg will deliver to customer from dashboard. Your manual reply will not pause Siya AI; both of you can send unless AI is explicitly paused in Conversations.' : 'Manual WhatsApp mode: Send this msg opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends through n8n when configured, otherwise opens mail app prefilled.' : 'Booking-form ticket: reply by email/phone using the contact details above; Admin updates ticket status.'}</p>
-              <button className="btn primary" onClick={()=>sendReply(selected)}>Send this msg</button>
-              {isAdmin && (selected.status!=='Closed'
-                ? <button className="btn" onClick={()=>patchTicket(selected,{status:'Closed'},'Ticket closed. Good work!')}>Close ticket</button>
-                : <button className="btn" onClick={()=>patchTicket(selected,{status:selected.awb==='AWB pending'?'Waiting for AWB':'Waiting'},'Ticket reopened.')}>Reopen ticket</button>)}
+              <p className="small">{selected.channel==='WhatsApp' ? (whatsappDirectSend ? 'Direct WhatsApp send active: Reply will deliver to the customer from the dashboard and move this ticket to Sent. Your manual reply will not pause Siya AI; both of you can send unless AI is explicitly paused in Conversations.' : 'Manual WhatsApp mode: Reply opens WhatsApp prefilled; add WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID in Vercel Production env and redeploy for direct send.') : selected.channel==='Email' ? 'Email reply sends from the dashboard when an email sender is configured, otherwise Reply opens the mail app prefilled.' : isProactiveTicket(selected) ? 'Proactive ticket: Reply records the reply in the ticket log and keeps it in the Proactive queue; Close ticket can be used without a reply.' : 'Booking-form ticket: reply goes to the recipient email address above when an email sender is configured, otherwise it is recorded in the ticket log.'}</p>
+              {['admin','manager','agent'].includes(user.role) ? <>
+              <div className="reply-actions">
+                <button className="btn primary" disabled={busy || Boolean(selected.deletedAt)} onClick={()=>sendReply(selected,false)}>Reply</button>
+                <button className="btn primary" disabled={busy || Boolean(selected.deletedAt)} onClick={()=>sendReply(selected,true)}>Reply and Close</button>
+                {selected.status!=='Closed'
+                  ? <button className="btn" disabled={busy || !canCloseTicket(selected)}
+                      title={canCloseTicket(selected) ? 'Close this ticket' : CLOSE_NEEDS_REPLY_MESSAGE}
+                      onClick={()=>closeTicket(selected)}>Close ticket</button>
+                  : isAdmin
+                    ? <button className="btn" disabled={busy} onClick={()=>reopenTicket(selected)}>Reopen ticket</button>
+                    : <span className="small">Manual reopen is Admin only.</span>}
+              </div>
+              {selected.status!=='Closed' && !canCloseTicket(selected) && !selected.deletedAt &&
+                <p className="small">{CLOSE_NEEDS_REPLY_MESSAGE}</p>}
+              {selected.deletedAt && <p className="small">Deleted ticket — restore it from Trash before replying or closing.</p>}
+              </> : <p className="small">Reply and Close are available to Agent, Manager and Admin ticket viewers.</p>}
               {!selected.deletedAt && <span className="ignore-box">
                 <input placeholder="Ignore reason (optional)" value={ignoreReason} onChange={e=>setIgnoreReason(e.target.value)} />
                 <button className="btn" onClick={()=>ignoreTicket(selected)}>Ignore ticket</button></span>}

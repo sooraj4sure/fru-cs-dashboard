@@ -724,3 +724,8 @@ tbody tr:hover{background:#f2f6fa}
   .conv-attach-button{padding:0 11px}
   .conv-composer-row{gap:7px}
 }
+
+/* Ticket reply + close lifecycle */
+.reply-to{font-weight:700;color:var(--ink);margin:6px 0 2px}
+.reply-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.badge.reopened-badge{background:#e8dfc8;color:#6d5a1f;font-weight:700}

@@ -1,4 +1,4 @@
-// Lot->Trash + Clear Trash + WhatsApp Conversations tests.
+// Permanent lot deletion + Clear Trash + WhatsApp Conversations tests.
 // Run: node --test tests/lot-conversations.test.mjs
 // Temp file DB + fake sender: no real WhatsApp/mail is sent.
 import test from 'node:test';
@@ -28,7 +28,7 @@ const ticket = (id, extra = {}) => ({ id, channel: 'Email', client: 'C', phone: 
   status: 'Waiting', messages: [], history: [], notes: [], deletedAt: '', ignoredAt: '',
   createdAt: '2026-12-30T00:00:00.000Z', updatedAt: '2026-12-30T00:00:00.000Z', ...extra });
 
-test('classify: only all-lot-AWB tickets trash; multi-lot kept; no-AWB untouched', () => {
+test('classify: only all-lot-AWB tickets permanently delete; multi-lot kept; no-AWB untouched', () => {
   const lot = ['36170000000001', '36170000000002'];
   const rows = [
     ticket('T1', { awb: '36170000000001' }),
@@ -38,12 +38,12 @@ test('classify: only all-lot-AWB tickets trash; multi-lot kept; no-AWB untouched
     ticket('T5', { proactiveAwb: '3617-0000-0000-02', awb: '36170000000002', deletedAt: 'x' }),
   ];
   const c = classifyLotTickets(rows, lot);
-  assert.deepEqual(c.toTrash.map(t => t.id), ['T1', 'T2']);
+  assert.deepEqual(c.toDelete.map(t => t.id), ['T1', 'T2', 'T5']); // incl. already-trashed
   assert.deepEqual(c.keptMultiLot.map(t => t.id), ['T3']);
   assert.deepEqual(c.alreadyTrashed.map(t => t.id), ['T5']);
 });
 
-test('remove lot: sent/closed/ignored trash, multi-lot kept, preview counts', async () => {
+test('remove lot: sent/closed/ignored permanently deleted, multi-lot kept+stripped, preview counts', async () => {
   await insert('awb_uploads', { id: 'lot1', fileName: 'lot1.xlsx', at: '2026-12-30T00:00:00.000Z',
     inserted: 2, duplicates: 0, errorCount: 0, awbs: ['36170000000011', '36170000000012'] });
   await insert('awb_master', { id: 'awb-36170000000011', awb: '36170000000011', batchId: 'lot1' });
@@ -57,32 +57,33 @@ test('remove lot: sent/closed/ignored trash, multi-lot kept, preview counts', as
 
   const pv = await previewRemoveAwbLot('lot1');
   assert.equal(pv.lotAwbCount, 2);
-  assert.equal(pv.ticketsToTrash, 3);
+  assert.equal(pv.ticketsToDelete, 3);
   assert.equal(pv.ticketsKeptMultiLot, 1);
 
   const r = await removeAwbLot('lot1', mgr);
   assert.equal(r.removedRows, 2);
-  assert.equal(r.ticketsTrashed, 3);
+  assert.equal(r.ticketsDeleted, 3);
   assert.equal(r.ticketsKeptMultiLot, 1);
   for (const id of ['LT-sent', 'LT-closed', 'LT-ignored']) {
-    const t = await get('tickets', id);
-    assert.ok(t.deletedAt, id + ' in Trash');
-    assert.equal(t.ignoredAt, '');
-    assert.ok(t.history.some(h => h.action === 'deleted-with-awb-lot'));
+    assert.equal(await get('tickets', id), null, id + ' permanently deleted, not Trash');
   }
-  assert.equal((await get('tickets', 'LT-multi')).deletedAt, '');
+  const multi = await get('tickets', 'LT-multi');
+  assert.equal(multi.deletedAt, '');
+  assert.deepEqual(multi.awbs, ['15400000000099']);
+  assert.equal(multi.awb, '15400000000099');
   assert.equal((await get('tickets', 'LT-noawb')).deletedAt, '');
 });
 
 test('clear trash: agent blocked; manager clears only trashed, ignored/active kept', async () => {
   await insert('tickets', ticket('CT-ignored', { ignoredAt: '2026-12-30T01:00:00.000Z' }));
   await insert('tickets', ticket('CT-active', {}));
+  await insert('tickets', ticket('CT-trashed', { deletedAt: '2026-12-30T02:00:00.000Z' }));
   const denied = await clearTrash(agent);
   assert.equal(denied.status, 403);
-  assert.ok(await get('tickets', 'LT-sent')); // still there
+  assert.ok(await get('tickets', 'CT-trashed')); // still there
   const r = await clearTrash(mgr);
-  assert.ok(r.cleared >= 3);
-  assert.equal(await get('tickets', 'LT-sent'), null);
+  assert.ok(r.cleared >= 1);
+  assert.equal(await get('tickets', 'CT-trashed'), null);
   assert.ok(await get('tickets', 'CT-ignored'));
   assert.ok(await get('tickets', 'CT-active'));
   assert.ok(await get('tickets', 'LT-multi'));

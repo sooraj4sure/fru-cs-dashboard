@@ -175,10 +175,17 @@ test('routes/UI wiring: PATCH lock, bulk transfer Admin only, read-only detail, 
   assert.match(page, /\{isAdmin \? <>/);
   assert.match(page, /ticket-locked-fields/);
   assert.match(page, /Admin only — these fields cannot be changed from here/);
-  assert.match(page, /\{isAdmin && \(selected\.status!=='Closed'/);
+  // Reply/Reply and Close/Close ticket are workflow buttons for
+  // Agent/Manager/Admin; only manual Reopen stays Admin-only.
+  assert.match(page, />Reply<\/button>/);
+  assert.match(page, />Reply and Close<\/button>/);
+  assert.match(page, />Close ticket<\/button>/);
+  assert.doesNotMatch(page, /Send this msg/);
+  assert.match(page, /Manual reopen is Admin only/);
   assert.match(page, /\{isAdmin && <div className="card"><h2>Bulk transfer/);
-  // Manual WhatsApp mode records sentMessage only, never patches Status.
-  assert.match(page, /patchTicket\(t, \{ sentMessage:msg \}/);
+  // Manual WhatsApp mode records a manualReply (server moves Sent/Closed
+  // lifecycle); the client never patches the Admin-only Status field.
+  assert.match(page, /patchTicket\(t, \{ manualReply:true, sentMessage:msg, closeAfterReply \}/);
   assert.doesNotMatch(page, /patchTicket\(t, \{ status:'Sent', sentMessage:msg \}/);
   // No proactive WhatsApp sender: send calls live only in reply paths.
   for (const rel of ['app/api/cron/awb-refresh/route.js',

@@ -48,8 +48,11 @@ export async function POST(req) {
         trackingCourier: s?.courierPartner || '', trackingAccount: s?.accountLabel || '',
         trackingOutcome: /blue\s*dart/i.test(String(r.vendor || '')) ? 'skipped_bluedart' : (s?.demo ? 'demo' : (s?.found ? 'found' : (s?.outcome || 'error'))),
         trackingNote: s?.note || '', lastCheckedAt: nowIso };
-      row.stage = s?.found && s.stage ? s.stage : deriveStage(row);
-      if (row.stage !== 'Delayed' && s?.found && s.stage) row.stage = s.stage;
+      // Courier stage wins except Delayed, and except a courier Unknown
+      // for a real fetched status (deriveStage: unmatched = In Transit,
+      // Office Closed = NDR, Network Issues = Exception).
+      row.stage = deriveStage(row);
+      if (row.stage !== 'Delayed' && s?.found && s.stage && s.stage !== 'Unknown') row.stage = s.stage;
       return row;
     });
     return NextResponse.json({ ok: true, rows,
